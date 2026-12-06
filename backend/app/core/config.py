@@ -1,7 +1,8 @@
 from functools import lru_cache
 from pathlib import Path
-from typing import List
+from typing import Any, List
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -49,6 +50,13 @@ class Settings(BaseSettings):
     # Optional yt-dlp network / Instagram session configuration
     ytdlp_proxy: str | None = None
     instagram_cookies_file: Path | None = None
+
+    @field_validator("ffmpeg_path", "ffprobe_path", "ytdlp_proxy", "instagram_cookies_file", mode="before")
+    @classmethod
+    def _empty_str_to_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @property
     def cors_origin_list(self) -> List[str]:

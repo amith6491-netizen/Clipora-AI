@@ -95,7 +95,7 @@ def _classify_instagram_error(exc: Exception) -> tuple[int, str]:
             status.HTTP_502_BAD_GATEWAY,
             "Unable to establish a secure TLS connection to Instagram from this server's network "
             "(the connection was dropped during the SSL handshake). Confirm instagram.com is reachable "
-            "from your current ISP/network (or configure YTDLP_PROXY in backend/.env).",
+            "from your current ISP/network, or configure YTDLP_PROXY in backend/.env / docker-compose.yml.",
         )
 
     auth_markers = ("login required", "use --cookies", "cookies", "rate-limit", "checkpoint")

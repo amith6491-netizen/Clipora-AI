@@ -19,10 +19,11 @@ def _port_open(host: str, port: int) -> bool:
 
 
 @pytest.fixture(scope="session")
-def mongo_uri(tmp_path_factory: pytest.TempPathFactory) -> str:
+def mongo_uri(tmp_path_factory: pytest.TempPathFactory):
     """Use running local MongoDB on 27017 or spin up an isolated mongod test instance."""
     if _port_open("127.0.0.1", 27017):
-        return "mongodb://127.0.0.1:27017"
+        yield "mongodb://127.0.0.1:27017"
+        return
 
     mongod_exe = shutil.which("mongod") or r"C:\Program Files\MongoDB\Server\8.3\bin\mongod.exe"
     if not Path(mongod_exe).exists():

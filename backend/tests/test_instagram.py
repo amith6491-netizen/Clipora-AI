@@ -4,6 +4,7 @@ from unittest.mock import patch
 import pytest
 from fastapi import HTTPException
 
+from app.core.config import Settings
 from app.models.schemas import TranscriptSegment, TranscriptWord
 from app.services.instagram_service import validate_instagram_url
 from tests.conftest import build_synthetic_color_video
@@ -172,3 +173,7 @@ def test_instagram_ssl_error_and_proxy_cookie_opts(client, test_settings, tmp_pa
     assert captured_opts["cookiefile"] == str(cookie_file)
     assert captured_opts["socket_timeout"] == 20
     assert captured_opts["source_address"] == "0.0.0.0"
+
+    empty_env = Settings(ytdlp_proxy="  ", instagram_cookies_file="")
+    assert empty_env.ytdlp_proxy is None
+    assert empty_env.instagram_cookies_file is None
