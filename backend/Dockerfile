@@ -21,7 +21,10 @@ RUN pip install --no-cache-dir --retries 5 --timeout 60 \
     --index-url https://download.pytorch.org/whl/cpu torch
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir --retries 5 --timeout 60 -r requirements.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --retries 15 --timeout 180 --prefer-binary \
+    --extra-index-url https://download.pytorch.org/whl/cpu \
+    -r requirements.txt
 
 COPY app ./app
 COPY .env.example ./.env
