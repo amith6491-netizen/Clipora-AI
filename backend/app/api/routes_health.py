@@ -55,4 +55,5 @@ async def get_system_health(request: Request) -> SystemHealthOut:
         yt_dlp_available=yt_dlp_ok,
         min_video_duration_seconds=settings.min_video_duration_seconds,
         max_video_duration_seconds=settings.max_video_duration_seconds,
+        max_youtube_duration_seconds=settings.max_youtube_duration_seconds,
     )

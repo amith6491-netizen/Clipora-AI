@@ -11,6 +11,8 @@ from app.core.database import DatabaseManager, utc_now
 from app.models.schemas import (
     AspectRatio,
     BatchExportIn,
+    CompositionMode,
+    ExportPlatform,
     ExportQuality,
     ExportRecordOut,
     RenderedVariant,
@@ -51,6 +53,10 @@ async def download_clip_mp4(
     request: Request,
     quality: ExportQuality = Query(default="1080p"),
     aspect_ratio: AspectRatio | None = Query(default=None),
+    export_platform: ExportPlatform | None = Query(default=None),
+    composition_mode: CompositionMode | None = Query(default=None),
+    captions_enabled: bool | None = Query(default=None),
+    hook_enabled: bool | None = Query(default=None),
 ) -> FileResponse:
     db: DatabaseManager = request.app.state.db
     settings: Settings = request.app.state.settings
@@ -67,6 +73,7 @@ async def download_clip_mp4(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source video file missing.")
 
     target_ar = aspect_ratio or clip.get("aspect_ratio", "9:16")
+    active_platform = export_platform or clip.get("export_platform", "youtube_shorts")
     out_path, sig, size_bytes = await asyncio.to_thread(
         render_clip_mp4,
         source_path,
@@ -77,6 +84,11 @@ async def download_clip_mp4(
         quality,
         target_ar,
         settings,
+        None,
+        active_platform,
+        composition_mode,
+        captions_enabled,
+        hook_enabled,
     )
 
     v_key = build_variant_key(quality, target_ar)
@@ -90,7 +102,8 @@ async def download_clip_mp4(
     ).model_dump()
     await db.update_clip(clip_id, {f"rendered_variants.{v_key}": variant})
 
-    download_name = f"{int(clip['index']):02d}_{make_safe_filename(clip['title'])}_{quality}_{target_ar.replace(':', 'x')}.mp4"
+    platform_tag = f"_{active_platform}" if active_platform and active_platform != "custom" else ""
+    download_name = f"{int(clip['index']):02d}_{make_safe_filename(clip['title'])}{platform_tag}_{quality}_{target_ar.replace(':', 'x')}.mp4"
     export_id = uuid.uuid4().hex[:14]
     await db.insert_export(
         {
@@ -103,7 +116,7 @@ async def download_clip_mp4(
             "file_path": str(out_path),
             "file_size_bytes": size_bytes,
             "clip_count": 1,
-            "download_url": f"/api/clips/{clip_id}/download?quality={quality}&aspect_ratio={target_ar}",
+            "download_url": f"/api/clips/{clip_id}/download?quality={quality}&aspect_ratio={target_ar}&export_platform={active_platform}",
             "created_at": utc_now(),
         }
     )
@@ -142,6 +155,7 @@ async def export_all_clips_zip(
     rendered_entries: list[tuple[str, Path]] = []
     for clip in clips:
         target_ar = clip.get("aspect_ratio", "9:16")
+        active_platform = payload.export_platform or clip.get("export_platform", "youtube_shorts")
         out_path, sig, size_bytes = await asyncio.to_thread(
             render_clip_mp4,
             source_path,
@@ -152,6 +166,8 @@ async def export_all_clips_zip(
             payload.quality,
             target_ar,
             settings,
+            None,
+            active_platform,
         )
         v_key = build_variant_key(payload.quality, target_ar)
         variant = RenderedVariant(

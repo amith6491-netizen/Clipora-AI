@@ -393,7 +393,7 @@ async def _run_pipeline(
         # 5. NLP Understanding & Multimodal Ranking
         raise_if_cancelled(cancel_event)
         current_stage = "nlp_ranking"
-        await sync_progress("nlp_ranking", "running", 25.0, "Running transformer NLP embeddings, TF-IDF & multimodal ranking")
+        await sync_progress("nlp_ranking", "running", 25.0, "Running gaming intelligence, transformer NLP embeddings & viral scoring")
         ranked_clips, windows_evaluated = await asyncio.to_thread(
             select_and_rank_shorts,
             segments,
@@ -402,6 +402,7 @@ async def _run_pipeline(
             duration,
             target_shorts,
             settings,
+            video_doc.get("title", ""),
         )
         if not ranked_clips:
             raise RuntimeError("Unable to identify valid 10–20 second clips from this video.")
@@ -410,30 +411,47 @@ async def _run_pipeline(
             "nlp_ranking",
             "completed",
             100.0,
-            f"Ranked {windows_evaluated} candidate windows -> selected top {len(ranked_clips)} non-overlapping shorts",
+            f"Ranked {windows_evaluated} candidate windows -> selected top {len(ranked_clips)} non-overlapping viral clips",
         )
 
-        # Persist full analysis artifacts in MongoDB
+        detected_game = ranked_clips[0].detected_game
+        top_event = ranked_clips[0].gaming_event
+        facecam_dump = (
+            visual_profile.facecam_box.model_dump()
+            if visual_profile and visual_profile.facecam_box is not None
+            else {}
+        )
+
+        # Persist full analysis artifacts in MongoDB (including facecam & title for single-clip regeneration)
         await db.save_analysis_artifacts(
             video_id,
             {
                 "language": detected_lang,
+                "detected_game": detected_game,
+                "facecam_box": facecam_dump,
                 "segments": [s.model_dump() for s in segments],
                 "scenes": [{"start": sc.start, "end": sc.end} for sc in visual_profile.scenes],
             },
         )
 
-        # 6. Build Clip Docs, Subtitles & Thumbnails
+        # 6. Build Clip Docs, Subtitles, Hooks, Social Content & Thumbnails
         current_stage = "generate_clips"
-        await sync_progress("generate_clips", "running", 15.0, "Generating word-aligned captions and clip thumbnails")
+        await sync_progress("generate_clips", "running", 15.0, "Generating word-level animated captions, hooks & social metadata")
         now = utc_now()
         clip_docs: list[dict[str, Any]] = []
-        default_style = SubtitleStyle().model_dump()
+        default_style = SubtitleStyle(preset="gaming_viral", uppercase=True, auto_emojis=True).model_dump()
+        default_platform = "youtube_shorts"
 
         for rank_idx, cand in enumerate(ranked_clips, start=1):
             raise_if_cancelled(cancel_event)
             clip_id = uuid.uuid4().hex[:12]
-            cues = build_subtitle_cues_from_segments(segments, cand.start, cand.end)
+            cues = build_subtitle_cues_from_segments(
+                segments,
+                cand.start,
+                cand.end,
+                gaming_event=cand.gaming_event,
+                auto_emojis=True,
+            )
             thumb_path = settings.thumbs_dir / f"{video_id}_{clip_id}.jpg"
             await asyncio.to_thread(
                 generate_thumbnail,
@@ -444,6 +462,25 @@ async def _run_pipeline(
                 cancel_event,
             )
 
+            has_cam = bool(cand.facecam_box and cand.facecam_box.detected)
+            comp_mode = "gameplay_facecam" if (has_cam and default_ar == "9:16") else "smart_track"
+            cues_dump = [c.model_dump() for c in cues]
+            initial_version = {
+                "version_id": uuid.uuid4().hex[:8],
+                "label": "AI Original",
+                "created_at": now,
+                "trim_start": cand.start,
+                "trim_end": cand.end,
+                "aspect_ratio": default_ar,
+                "composition_mode": comp_mode,
+                "hook_text": cand.hook_text,
+                "hook_enabled": True,
+                "captions_enabled": True,
+                "subtitle_style": default_style,
+                "subtitles": cues_dump,
+                "viral_score": cand.viral_score,
+            }
+
             clip_docs.append(
                 {
                     "_id": clip_id,
@@ -452,9 +489,18 @@ async def _run_pipeline(
                     "title": cand.title,
                     "category": cand.category,
                     "secondary_categories": cand.secondary_categories,
+                    "gaming_event": cand.gaming_event,
+                    "secondary_events": cand.secondary_events or [],
+                    "detected_game": cand.detected_game,
                     "engagement_score": cand.engagement_score,
+                    "viral_score": cand.viral_score,
                     "score_breakdown": cand.score_breakdown.model_dump(),
                     "ai_reason": cand.ai_reason,
+                    "explanation": cand.explanation.model_dump() if cand.explanation else {},
+                    "hook_text": cand.hook_text,
+                    "alternative_hooks": cand.alternative_hooks or [],
+                    "hook_enabled": True,
+                    "hook_duration_seconds": 3.0,
                     "transcript_text": cand.text,
                     "original_start": cand.start,
                     "original_end": cand.end,
@@ -463,9 +509,15 @@ async def _run_pipeline(
                     "duration": round(cand.end - cand.start, 3),
                     "preferred_crop_x_ratio": cand.preferred_crop_x_ratio,
                     "aspect_ratio": default_ar,
+                    "composition_mode": comp_mode,
+                    "facecam_box": cand.facecam_box.model_dump() if cand.facecam_box else {},
+                    "export_platform": default_platform,
+                    "audio_signals": cand.audio_signals.model_dump() if cand.audio_signals else {},
+                    "social_content": cand.social_content.model_dump() if cand.social_content else {},
+                    "versions": [initial_version],
                     "captions_enabled": True,
                     "subtitle_style": default_style,
-                    "subtitles": [c.model_dump() for c in cues],
+                    "subtitles": cues_dump,
                     "rendered_variants": {},
                     "created_at": now,
                     "updated_at": now,
@@ -477,7 +529,7 @@ async def _run_pipeline(
             "generate_clips",
             "completed",
             100.0,
-            f"Prepared {len(clip_docs)} clips with synchronized captions",
+            f"Prepared {len(clip_docs)} clips with hooks, animated captions & social copy",
         )
 
         # 7. Render HD MP4 Shorts via FFmpeg
@@ -526,6 +578,8 @@ async def _run_pipeline(
             peak_audio_moments=peak_moments,
             candidate_windows_evaluated=windows_evaluated,
             shorts_generated=len(clip_docs),
+            detected_game=detected_game,
+            top_gaming_event=top_event,
         ).model_dump()
 
         await sync_progress(
@@ -536,6 +590,7 @@ async def _run_pipeline(
             overall_status="completed",
             extra_fields={
                 "analysis_summary": summary,
+                "detected_game": detected_game,
                 "clips_count": len(clip_docs),
                 "error_message": None,
             },

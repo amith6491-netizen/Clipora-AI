@@ -1,6 +1,35 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pause, Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
-import type { AspectRatio, SubtitleCue, SubtitleStyle } from "../../types";
+import type {
+  AspectRatio,
+  CompositionMode,
+  ExportPlatform,
+  FacecamBox,
+  SubtitleCue,
+  SubtitleStyle,
+} from "../../types";
+
+const EMPHASIS_KEYWORDS = new Set([
+  "clutch",
+  "insane",
+  "crazy",
+  "bro",
+  "wait",
+  "what",
+  "wasted",
+  "crash",
+  "boom",
+  "headshot",
+  "escape",
+  "wtf",
+  "lol",
+  "omg",
+  "dead",
+  "never",
+  "impossible",
+  "destroyed",
+  "no",
+]);
 
 interface ClipPreviewPlayerProps {
   sourceUrl: string;
@@ -12,6 +41,12 @@ interface ClipPreviewPlayerProps {
   subtitleStyle: SubtitleStyle;
   subtitles: SubtitleCue[];
   seekRequestSec?: number | null;
+  hookText?: string;
+  hookEnabled?: boolean;
+  hookDurationSeconds?: number;
+  compositionMode?: CompositionMode;
+  facecamBox?: FacecamBox;
+  exportPlatform?: ExportPlatform;
 }
 
 export function ClipPreviewPlayer({
@@ -24,6 +59,12 @@ export function ClipPreviewPlayer({
   subtitleStyle,
   subtitles,
   seekRequestSec,
+  hookText,
+  hookEnabled = false,
+  hookDurationSeconds = 3.0,
+  compositionMode = "smart_track",
+  facecamBox,
+  exportPlatform = "youtube_shorts",
 }: ClipPreviewPlayerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -57,10 +98,31 @@ export function ClipPreviewPlayer({
     setCurrentTime(clampedAbs);
   }, [seekRequestSec, trimStart, trimEnd, useFallback]);
 
+  useEffect(() => {
+    if (!playing) return;
+    let rafId = 0;
+    const tick = () => {
+      const vid = videoRef.current;
+      if (vid && !vid.paused) {
+        const mapped = useFallback ? trimStart + vid.currentTime : vid.currentTime;
+        setCurrentTime(mapped);
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [playing, useFallback, trimStart]);
+
   const activeCue = useMemo(() => {
     if (!captionsEnabled || useFallback) return null;
     return subtitles.find((c) => currentTime >= c.start && currentTime <= c.end) ?? null;
   }, [captionsEnabled, subtitles, currentTime, useFallback]);
+
+  const showHookBanner = useMemo(() => {
+    if (!hookEnabled || useFallback || !hookText?.trim()) return false;
+    const endWindow = trimStart + Math.max(1.0, hookDurationSeconds);
+    return currentTime >= trimStart && currentTime <= endWindow;
+  }, [hookEnabled, useFallback, hookText, trimStart, hookDurationSeconds, currentTime]);
 
   const togglePlay = () => {
     const vid = videoRef.current;
@@ -103,10 +165,12 @@ export function ClipPreviewPlayer({
 
   const posClass =
     subtitleStyle.position === "top"
-      ? "top-6"
+      ? "top-12"
       : subtitleStyle.position === "center"
         ? "top-1/2 -translate-y-1/2"
-        : "bottom-7";
+        : exportPlatform !== "custom"
+          ? "bottom-11"
+          : "bottom-7";
 
   const hexToRgba = (hex: string, alpha: number) => {
     const clean = hex.replace("#", "");
@@ -117,8 +181,17 @@ export function ClipPreviewPlayer({
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
   };
 
-  const useBox = subtitleStyle.preset === "neon_box" || subtitleStyle.preset === "bold_pop";
+  const useBox =
+    subtitleStyle.preset === "neon_box" ||
+    subtitleStyle.preset === "bold_pop" ||
+    subtitleStyle.preset === "gaming_viral" ||
+    subtitleStyle.preset === "neon_gaming" ||
+    subtitleStyle.preset === "professional_creator";
   const scaledFontPx = Math.max(13, Math.round(subtitleStyle.font_size * 0.56));
+  const highlightColor = subtitleStyle.highlight_color || subtitleStyle.accent_color || "#FACC15";
+  const animType = subtitleStyle.animation ?? "word_highlight";
+  const isFacecamSplit =
+    aspectRatio === "9:16" && compositionMode === "gameplay_facecam" && Boolean(facecamBox?.detected);
 
   return (
     <div className="flex flex-col items-center gap-3">
@@ -148,17 +221,47 @@ export function ClipPreviewPlayer({
           className="h-full w-full object-cover"
         />
 
-        {/* Aspect ratio badge */}
-        <span className="pointer-events-none absolute top-3 left-3 rounded-md bg-black/60 px-2 py-0.5 text-[11px] font-mono font-medium text-slate-200 backdrop-blur-sm">
+        {/* Aspect ratio & framing badge */}
+        <span className="pointer-events-none absolute top-3 left-3 rounded-md bg-black/65 px-2 py-0.5 text-[11px] font-mono font-medium text-slate-200 backdrop-blur-sm">
           {aspectRatio}
+          {isFacecamSplit
+            ? " • Cam+Game Split"
+            : compositionMode === "gameplay_only"
+              ? " • Gameplay Focus"
+              : ""}
         </span>
 
-        {/* Live Subtitle Overlay */}
+        {isFacecamSplit && (
+          <div className="pointer-events-none absolute inset-x-0 top-[30%] border-t border-dashed border-emerald-400/50">
+            <span className="ml-2 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-emerald-200 backdrop-blur-sm">
+              FFmpeg Top Facecam Split Zone ({facecamBox?.corner.replace("_", " ")})
+            </span>
+          </div>
+        )}
+
+        {/* Opening Viral Hook Overlay */}
+        {showHookBanner && (
+          <div className="pointer-events-none absolute inset-x-3 top-10 flex justify-center">
+            <div
+              className="max-w-[92%] rounded-xl px-3 py-1.5 text-center text-xs font-extrabold uppercase tracking-wide text-white shadow-xl backdrop-blur-sm"
+              style={{
+                backgroundColor: hexToRgba("#090D16", 0.85),
+                border: `1.5px solid ${highlightColor}`,
+                boxShadow: `0 6px 20px ${hexToRgba(subtitleStyle.accent_color, 0.35)}`,
+              }}
+            >
+              {hookText}
+            </div>
+          </div>
+        )}
+
+        {/* Live Animated Word-by-Word Subtitle Overlay */}
         {activeCue && (
           <div className={`pointer-events-none absolute inset-x-4 flex justify-center ${posClass}`}>
             <div
-              className="max-w-[92%] rounded-lg px-3 py-1.5 text-center leading-snug transition-all"
+              className="max-w-[94%] rounded-lg px-3 py-1.5 text-center leading-snug transition-all duration-150"
               style={{
+                fontFamily: subtitleStyle.font_family || "DejaVu Sans",
                 color: subtitleStyle.text_color,
                 backgroundColor: useBox
                   ? hexToRgba(subtitleStyle.background_color, subtitleStyle.background_opacity)
@@ -168,14 +271,60 @@ export function ClipPreviewPlayer({
                 fontSize: `${scaledFontPx}px`,
                 fontWeight: subtitleStyle.preset === "minimal_clean" ? 600 : 800,
                 textTransform: subtitleStyle.uppercase ? "uppercase" : "none",
-                textShadow: `0 2px 4px ${subtitleStyle.outline_color}, 0 0 2px ${subtitleStyle.outline_color}`,
+                textShadow: `0 2px 4px ${subtitleStyle.outline_color}, 0 0 3px ${subtitleStyle.outline_color}`,
                 border:
-                  subtitleStyle.preset === "neon_box"
-                    ? `1px solid ${subtitleStyle.accent_color}`
+                  subtitleStyle.preset === "neon_box" || subtitleStyle.preset === "neon_gaming"
+                    ? `1.5px solid ${subtitleStyle.accent_color}`
                     : "none",
+                boxShadow:
+                  subtitleStyle.preset === "neon_gaming"
+                    ? `0 0 14px ${hexToRgba(subtitleStyle.accent_color, 0.45)}`
+                    : undefined,
               }}
             >
-              {activeCue.text}
+              {activeCue.words && activeCue.words.length > 0 ? (
+                <span className="inline-flex flex-wrap items-center justify-center gap-x-1.5">
+                  {activeCue.words.map((w, idx) => {
+                    const isActive = currentTime >= w.start && currentTime <= w.end;
+                    const isSpoken = currentTime >= w.start;
+                    const cleanToken = w.word.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+                    const isKeyword =
+                      Boolean(subtitleStyle.keyword_highlight) && EMPHASIS_KEYWORDS.has(cleanToken);
+
+                    const highlighted =
+                      animType === "karaoke_fill"
+                        ? isSpoken
+                        : animType === "none"
+                          ? false
+                          : isActive;
+
+                    const color = highlighted
+                      ? highlightColor
+                      : isKeyword
+                        ? subtitleStyle.accent_color
+                        : subtitleStyle.text_color;
+
+                    const scaleClass =
+                      isActive && (animType === "pop_bounce" || animType === "word_highlight")
+                        ? "scale-110 font-black"
+                        : isKeyword
+                          ? "font-black"
+                          : "";
+
+                    return (
+                      <span
+                        key={`${idx}-${w.start}`}
+                        className={`inline-block transition-transform duration-75 ${scaleClass}`}
+                        style={{ color }}
+                      >
+                        {w.word}
+                      </span>
+                    );
+                  })}
+                </span>
+              ) : (
+                activeCue.text
+              )}
             </div>
           </div>
         )}

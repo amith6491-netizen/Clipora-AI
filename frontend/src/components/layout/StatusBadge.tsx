@@ -1,5 +1,5 @@
-import { CATEGORY_META } from "../../api/client";
-import type { MomentCategory, VideoStatus } from "../../types";
+import { CATEGORY_META, GAMING_EVENT_META } from "../../api/client";
+import type { GamingEvent, MomentCategory, VideoStatus } from "../../types";
 
 export function VideoStatusBadge({ status }: { status: VideoStatus }) {
   const map: Record<VideoStatus, { label: string; classes: string; dot: string }> = {
@@ -51,6 +51,18 @@ export function CategoryBadge({ category }: { category: MomentCategory }) {
       className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${meta.bgClass} ${meta.colorClass} ${meta.borderClass}`}
     >
       {meta.label}
+    </span>
+  );
+}
+
+export function GamingEventBadge({ event }: { event: GamingEvent }) {
+  const meta = GAMING_EVENT_META[event] ?? GAMING_EVENT_META.general_highlight;
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium ${meta.bgClass} ${meta.colorClass} ${meta.borderClass}`}
+    >
+      <span>{meta.icon}</span>
+      <span>{meta.label}</span>
     </span>
   );
 }

@@ -1,10 +1,17 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Archive, CheckCircle2, Download, Film, Loader2 } from "lucide-react";
-import { api, formatBytes, resolveApiUrl } from "../api/client";
+import { api, formatBytes, GAMING_EVENT_META, PLATFORM_PRESETS, resolveApiUrl } from "../api/client";
 import { EmptyState } from "../components/common/EmptyState";
 import { ErrorBanner } from "../components/common/ErrorBanner";
-import type { Clip, ExportQuality, ExportRecord, VideoProject } from "../types";
+import type {
+  AspectRatio,
+  Clip,
+  ExportPlatform,
+  ExportQuality,
+  ExportRecord,
+  VideoProject,
+} from "../types";
 
 export function DownloadManagerPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -14,6 +21,10 @@ export function DownloadManagerPage() {
   const [clips, setClips] = useState<Clip[]>([]);
   const [exportsList, setExportsList] = useState<ExportRecord[]>([]);
   const [quality, setQuality] = useState<ExportQuality>("1080p");
+  const [exportPlatform, setExportPlatform] = useState<ExportPlatform>("youtube_shorts");
+  const [aspectOverride, setAspectOverride] = useState<AspectRatio | "clip">("9:16");
+  const [captionsEnabled, setCaptionsEnabled] = useState<boolean>(true);
+  const [hookEnabled, setHookEnabled] = useState<boolean>(true);
   const [buildingZip, setBuildingZip] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -47,12 +58,22 @@ export function DownloadManagerPage() {
       .catch((err) => setError(err instanceof Error ? err.message : "Failed to load project exports."));
   }, [selectedVideoId]);
 
+  const handlePlatformSelect = (p: ExportPlatform) => {
+    setExportPlatform(p);
+    if (p !== "custom") {
+      setAspectOverride(PLATFORM_PRESETS[p].aspectRatio);
+      setQuality(PLATFORM_PRESETS[p].quality);
+    } else {
+      setAspectOverride("clip");
+    }
+  };
+
   const handleExportZip = async () => {
     if (!selectedVideoId) return;
     setBuildingZip(true);
     setError(null);
     try {
-      const record = await api.exportZip(selectedVideoId, quality);
+      const record = await api.exportZip(selectedVideoId, quality, undefined, exportPlatform);
       setExportsList((prev) => [record, ...prev]);
       const a = document.createElement("a");
       a.href = resolveApiUrl(record.download_url);
@@ -99,46 +120,102 @@ export function DownloadManagerPage() {
       ) : (
         <>
           {/* Batch Controls */}
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/10 bg-[#0d121f] p-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <label className="text-xs font-medium text-slate-400">Project:</label>
-              <select
-                value={selectedVideoId}
-                onChange={(e) => setSearchParams({ video: e.target.value })}
-                className="rounded-xl border border-white/10 bg-[#121829] px-3 py-2 text-sm text-white"
-              >
-                {videos.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.title} ({v.clips_count} shorts)
-                  </option>
-                ))}
-              </select>
+          <div className="space-y-3 rounded-2xl border border-white/10 bg-[#0d121f] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="text-xs font-medium text-slate-400">Project:</label>
+                <select
+                  value={selectedVideoId}
+                  onChange={(e) => setSearchParams({ video: e.target.value })}
+                  className="rounded-xl border border-white/10 bg-[#121829] px-3 py-2 text-sm text-white"
+                >
+                  {videos.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.title} ({v.clips_count} shorts)
+                    </option>
+                  ))}
+                </select>
 
-              <div className="flex items-center rounded-xl border border-white/10 bg-[#121829] p-1">
-                {(["720p", "1080p"] as ExportQuality[]).map((q) => (
+                <div className="flex items-center rounded-xl border border-white/10 bg-[#121829] p-1">
+                  {(["720p", "1080p"] as ExportQuality[]).map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => setQuality(q)}
+                      className={`rounded-lg px-3 py-1 text-xs font-semibold transition-colors ${
+                        quality === q ? "bg-violet-600 text-white" : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      {q} HD
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={buildingZip || clips.length === 0}
+                onClick={handleExportZip}
+                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-500 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-violet-600/20 hover:opacity-95 disabled:opacity-50"
+              >
+                {buildingZip ? <Loader2 className="h-4 w-4 animate-spin" /> : <Archive className="h-4 w-4" />}
+                {buildingZip ? `Rendering & Zipping ${clips.length} Shorts…` : `Download All as ZIP (${quality})`}
+              </button>
+            </div>
+
+            {/* Platform Optimization Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-slate-400 mr-1">Platform Preset:</span>
+                {(Object.keys(PLATFORM_PRESETS) as ExportPlatform[]).map((p) => (
                   <button
-                    key={q}
+                    key={p}
                     type="button"
-                    onClick={() => setQuality(q)}
-                    className={`rounded-lg px-3 py-1 text-xs font-semibold transition-colors ${
-                      quality === q ? "bg-violet-600 text-white" : "text-slate-400 hover:text-white"
+                    onClick={() => handlePlatformSelect(p)}
+                    className={`rounded-lg px-3 py-1 font-semibold transition-colors ${
+                      exportPlatform === p
+                        ? "bg-cyan-500/20 text-cyan-200 border border-cyan-500/40"
+                        : "bg-white/5 text-slate-400 border border-white/10 hover:text-white"
                     }`}
                   >
-                    {q} HD
+                    {PLATFORM_PRESETS[p].label}
                   </button>
                 ))}
               </div>
-            </div>
 
-            <button
-              type="button"
-              disabled={buildingZip || clips.length === 0}
-              onClick={handleExportZip}
-              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-500 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-violet-600/20 hover:opacity-95 disabled:opacity-50"
-            >
-              {buildingZip ? <Loader2 className="h-4 w-4 animate-spin" /> : <Archive className="h-4 w-4" />}
-              {buildingZip ? `Rendering & Zipping ${clips.length} Shorts…` : `Download All as ZIP (${quality})`}
-            </button>
+              <div className="flex flex-wrap items-center gap-4">
+                <select
+                  value={aspectOverride}
+                  onChange={(e) => setAspectOverride(e.target.value as AspectRatio | "clip")}
+                  className="rounded-lg border border-white/10 bg-[#121829] px-2.5 py-1 text-xs text-slate-200"
+                >
+                  <option value="clip">Per-Clip Ratio</option>
+                  <option value="9:16">9:16 Vertical</option>
+                  <option value="16:9">16:9 Widescreen</option>
+                  <option value="1:1">1:1 Square</option>
+                </select>
+
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={captionsEnabled}
+                    onChange={(e) => setCaptionsEnabled(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded accent-violet-500"
+                  />
+                  Burn captions
+                </label>
+
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={hookEnabled}
+                    onChange={(e) => setHookEnabled(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded accent-amber-500"
+                  />
+                  Show hook banner
+                </label>
+              </div>
+            </div>
           </div>
 
           {/* Individual Clips Table */}
@@ -148,9 +225,17 @@ export function DownloadManagerPage() {
             </div>
             <div className="divide-y divide-white/10">
               {clips.map((clip) => {
-                const key720 = `720p_${clip.aspect_ratio}`;
-                const key1080 = `1080p_${clip.aspect_ratio}`;
+                const targetAspect = aspectOverride === "clip" ? clip.aspect_ratio : aspectOverride;
+                const key720 = `720p_${targetAspect}`;
+                const key1080 = `1080p_${targetAspect}`;
                 const varSelected = clip.rendered_variants[quality === "1080p" ? key1080 : key720];
+                const eventMeta = GAMING_EVENT_META[clip.gaming_event ?? "general_highlight"];
+                const dlOptions = {
+                  export_platform: exportPlatform,
+                  composition_mode: clip.composition_mode,
+                  captions_enabled: captionsEnabled,
+                  hook_enabled: hookEnabled,
+                };
                 return (
                   <div
                     key={clip.id}
@@ -169,9 +254,13 @@ export function DownloadManagerPage() {
                         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
                           <span>{clip.duration.toFixed(1)}s</span>
                           <span>•</span>
-                          <span>{clip.aspect_ratio}</span>
+                          <span>{targetAspect}</span>
                           <span>•</span>
-                          <span>Score {clip.engagement_score}</span>
+                          <span className="text-violet-300 font-semibold">
+                            Viral {Math.round(clip.viral_score ?? clip.engagement_score)}
+                          </span>
+                          <span>•</span>
+                          <span>{eventMeta.icon} {eventMeta.label}</span>
                           {varSelected && (
                             <>
                               <span>•</span>
@@ -193,14 +282,14 @@ export function DownloadManagerPage() {
                         Edit
                       </Link>
                       <a
-                        href={api.getClipDownloadUrl(clip.id, "720p", clip.aspect_ratio)}
+                        href={api.getClipDownloadUrl(clip.id, "720p", targetAspect, dlOptions)}
                         className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/10"
                       >
                         <Download className="h-3.5 w-3.5" />
                         720p
                       </a>
                       <a
-                        href={api.getClipDownloadUrl(clip.id, "1080p", clip.aspect_ratio)}
+                        href={api.getClipDownloadUrl(clip.id, "1080p", targetAspect, dlOptions)}
                         className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
                       >
                         <Download className="h-3.5 w-3.5" />

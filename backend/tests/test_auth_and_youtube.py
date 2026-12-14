@@ -114,12 +114,22 @@ def test_youtube_preview_and_import_duration_guard(client):
                 "is_live": False,
             }
 
+    class FakeYdlThreeHours(FakeYdlValid):
+        def extract_info(self, _url, download=False):
+            return {
+                "title": "3 Hour Livestream Replay",
+                "channel": "Long Cast",
+                "duration": 10800,
+                "thumbnail": None,
+                "is_live": False,
+            }
+
     class FakeYdlTooLong(FakeYdlValid):
         def extract_info(self, _url, download=False):
             return {
-                "title": "3 Hour Podcast",
+                "title": "4 Hour Marathon VOD",
                 "channel": "Long Cast",
-                "duration": 3600,
+                "duration": 14400,
                 "thumbnail": None,
                 "is_live": False,
             }
@@ -144,6 +154,14 @@ def test_youtube_preview_and_import_duration_guard(client):
         assert imp["youtube_url"] == "https://www.youtube.com/watch?v=abcDEF12345"
         assert imp["pipeline_steps"][0]["key"] == "youtube_download"
 
+    with patch("yt_dlp.YoutubeDL", FakeYdlThreeHours):
+        ok_long_prev = client.post(
+            "/api/videos/youtube/preview",
+            json={"url": "https://youtu.be/abcDEF12345"},
+        )
+        assert ok_long_prev.status_code == 200
+        assert ok_long_prev.json()["valid_duration"] is True
+
     with patch("yt_dlp.YoutubeDL", FakeYdlTooLong):
         bad_prev = client.post(
             "/api/videos/youtube/preview",
@@ -157,4 +175,4 @@ def test_youtube_preview_and_import_duration_guard(client):
             json={"url": "https://youtu.be/abcDEF12345", "auto_process": False},
         )
         assert bad_imp.status_code == 422
-        assert "must be under" in bad_imp.json()["detail"]
+        assert "must be up to" in bad_imp.json()["detail"]

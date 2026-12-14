@@ -20,6 +20,8 @@ def serialize_video(doc: dict[str, Any]) -> VideoProjectOut:
         source_type=doc.get("source_type", "upload"),
         youtube_url=doc.get("youtube_url"),
         instagram_url=doc.get("instagram_url"),
+        is_livestream_replay=bool(doc.get("is_livestream_replay", False)),
+        detected_game=doc.get("detected_game"),
         status=doc["status"],
         progress=float(doc.get("progress", 0.0)),
         current_stage=doc.get("current_stage", "uploaded"),
@@ -39,6 +41,7 @@ def serialize_video(doc: dict[str, Any]) -> VideoProjectOut:
 
 def serialize_clip(doc: dict[str, Any]) -> ClipOut:
     cid = str(doc["_id"])
+    score = float(doc.get("viral_score", doc["engagement_score"]))
     return ClipOut(
         id=cid,
         video_id=str(doc["video_id"]),
@@ -46,9 +49,18 @@ def serialize_clip(doc: dict[str, Any]) -> ClipOut:
         title=doc["title"],
         category=doc["category"],
         secondary_categories=doc.get("secondary_categories", []),
+        gaming_event=doc.get("gaming_event", "general_highlight"),
+        secondary_events=doc.get("secondary_events", []),
+        detected_game=doc.get("detected_game"),
         engagement_score=float(doc["engagement_score"]),
+        viral_score=score,
         score_breakdown=doc["score_breakdown"],
         ai_reason=doc["ai_reason"],
+        explanation=doc.get("explanation", {}),
+        hook_text=doc.get("hook_text", ""),
+        alternative_hooks=doc.get("alternative_hooks", []),
+        hook_enabled=bool(doc.get("hook_enabled", True)),
+        hook_duration_seconds=float(doc.get("hook_duration_seconds", 3.0)),
         transcript_text=doc["transcript_text"],
         original_start=float(doc["original_start"]),
         original_end=float(doc["original_end"]),
@@ -56,6 +68,12 @@ def serialize_clip(doc: dict[str, Any]) -> ClipOut:
         trim_end=float(doc["trim_end"]),
         duration=float(doc["duration"]),
         aspect_ratio=doc.get("aspect_ratio", "9:16"),
+        composition_mode=doc.get("composition_mode", "smart_track"),
+        facecam_box=doc.get("facecam_box", {}),
+        export_platform=doc.get("export_platform", "youtube_shorts"),
+        audio_signals=doc.get("audio_signals", {}),
+        social_content=doc.get("social_content", {}),
+        versions=doc.get("versions", []),
         captions_enabled=bool(doc.get("captions_enabled", True)),
         subtitle_style=doc.get("subtitle_style", {}),
         subtitles=doc.get("subtitles", []),

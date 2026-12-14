@@ -1,30 +1,25 @@
-# Clipora AI — Long Video to Viral Shorts Studio
+# Clipora AI — Viral Gaming & Long Video to Shorts Studio
 
-Clipora AI is a full-stack AI-powered web application that converts videos (up to 20 minutes long) into 5–15 ranked, edited, caption-styled, HD MP4 short clips (`9:16`, `16:9`, `1:1`) with individual and batch ZIP downloads.
+Clipora AI is a full-stack AI-powered web application that converts uploaded videos (up to 20 minutes) as well as YouTube videos, livestream replays, and public gaming VODs (up to 3 hours) into 5–15 ranked, hook-driven, animated-caption HD MP4 short clips (`9:16`, `16:9`, `1:1`) for YouTube Shorts, Instagram Reels, and TikTok.
 
 ## Core Capabilities
 
-- **Validated Video Upload & YouTube Link Import**: Drag-and-drop uploader supporting **MP4, MOV, MKV, and WebM**, or paste a **YouTube URL** (`yt-dlp` import), with live upload/download progress, preview, and `ffprobe` validation enforcing videos **under 20 minutes** (`10–1200s`).
-- **Direct Instagram Reel / Video HD Downloader**: Paste any public **Instagram Reel, video, or post URL** (`/reel/`, `/p/`, `/tv/`, `/share/reel/`) to download the original video in the highest available **HD MP4** quality directly—skipping AI short generation—with instant inline playback preview, one-click MP4 download, and recent download history.
+- **Validated Video Upload, YouTube & Livestream Replay Import**: Drag-and-drop uploader (**MP4, MOV, MKV, WebM**, up to **20 minutes**) or paste **YouTube video URLs, YouTube Livestream Replays, and public Twitch VODs / Clips & Kick VODs** (up to **3 hours**, `yt-dlp` metadata preview with channel, thumbnail, livestream replay detection, and ToS/DRM access enforcement — never bypassing restrictions).
+- **Direct Instagram Reel / Video HD Downloader**: Paste any public **Instagram Reel, video, or post URL** (`/reel/`, `/p/`, `/tv/`, `/share/reel/`) to download the original video in the highest available **HD MP4** quality directly—with instant inline playback preview, Studio Editor access, and one-click MP4 download.
 - **Studio Authentication**: Built-in **Login / Create Account** page backed by MongoDB (`users`) and signed JWT tokens, plus sidebar navigation across **Dashboard**, **Upload / YouTube**, **Instagram Downloader**, **AI Analysis Process**, **Generated Shorts Gallery**, and **Download Manager**.
-- **Real Multimodal AI Analysis Pipeline**:
-  - **FFmpeg** audio extraction (`16kHz` mono PCM WAV) & poster/thumbnail generation.
-  - **Faster-Whisper** speech-to-text transcription with word-level timestamps and VAD filtering.
-  - **PySceneDetect** shot boundary detection (`ContentDetector`) + **OpenCV** motion, sharpness, and speaker face-center tracking.
-  - **Audio Dynamics Engine** (`SciPy` + `NumPy`) analyzing RMS energy, spectral flux, zero-crossing rate, and excitement peaks.
-  - **NLP Highlight Engine** (`SentenceTransformer` embeddings, `scikit-learn` TF-IDF topic centrality, `VADER` sentiment arc, and hook detection) classifying **Interesting, Funny, Important, Motivational, Educational, and Engaging** moments.
-- **Smart Shorts Ranking & Deduplication**:
-  - Generates **5–15 non-overlapping clips**, each **10–20 seconds** long.
-  - Snaps strictly to complete sentence/clause boundaries and aligns subtly with scene transitions.
-  - Eliminates duplicate moments using temporal non-overlap and semantic embedding similarity.
-  - Automatically generates engaging titles and assigns a calibrated **AI Engagement Score (0–100)**.
-- **Interactive Shorts Studio Editor**:
-  - Live preview with instant aspect ratio framing (`9:16`, `16:9`, `1:1`) and live caption overlay.
-  - Fine clip trimming (`start` / `end`), automatic word-aligned caption regeneration, cue-by-cue text & timing editor.
-  - Customizable subtitle presets (`Bold Pop`, `Neon Pill`, `Minimal Clean`, `Classic Cinema`), text/accent/background/outline colors, font size, opacity, and position.
-- **HD FFmpeg Rendering & ZIP Download Manager**:
-  - Renders true **720p** and **1080p** H.264/AAC MP4 files (`-crf 18/20`, `-movflags +faststart`) with burned-in `.ass` subtitles and OpenCV face-centered cropping.
-  - Download individual MP4 clips or bundle all project shorts into a single `.zip` archive.
+- **Gaming & Multimodal AI Viral Engine**:
+  - **Game & Event Intelligence**: Auto-detects titles (**GTA 6, GTA V, Free Fire, Minecraft**) and classifies 12 gaming events (`Epic Kill / Clutch`, `Funny Gameplay`, `Unexpected Fail`, `Explosion & Chaos`, `Police Chase`, `Vehicle Crash`, `Streamer Reaction`, `Rage Moment`, `Surprise Discovery`, `Dialogue / Banter`, `Epic Sequence`, `Plot Twist Ending`).
+  - **AI Audio Intelligence** (`SciPy` + `NumPy`): Analyzes shouting intensity, laughter cadence, excited reactions, emotional dialogue, unexpected SFX bursts, conversation clarity, and silence penalties.
+  - **6-Factor Viral Potential Score (0–100)**: Combines Entertainment (25%), Hook Potential (20%), Unexpectedness (20%), Emotional Reaction (15%), Visual Excitement (10%), and Story Completeness (10%), ranking top non-overlapping moments with structured AI explanations (*what happens, why selected, interesting factor, strongest moment*).
+  - **Smart Facecam & Composition**: Detects streamer corner facecams (`OpenCV`) and avoids HUD/facecam occlusion with **Smart Subject Track**, **Gameplay Only**, and vertical **Gameplay + Facecam Dual Split** rendering (`FFmpeg split + vstack`).
+- **AI Opening Hook & Social Media Generator**:
+  - Generates context-grounded opening hooks rendered during the first ~3 seconds, with editable text, duration control, and alternative hook suggestions.
+  - Auto-generates **5 YouTube Shorts titles**, YouTube description, Instagram caption, hashtags, engagement question, and suggested category with 1-click copy.
+- **Animated Word-Sync Captions & Multi-Platform Studio Editor**:
+  - **Faster-Whisper** word-level timestamps powering word-by-word highlight/pop/karaoke/fade animations, keyword emphasis, and automatic context emojis.
+  - **5 Studio Caption Presets**: `Gaming Viral`, `Neon Gaming`, `Bold Yellow`, `Minimal Clean`, and `Professional Creator`, plus font family, highlight color, text/box/outline customization, and **Clip Version History** restore & single-clip regeneration.
+- **Multi-Platform HD FFmpeg Rendering & ZIP Download Manager**:
+  - Platform export presets for **YouTube Shorts**, **Instagram Reels**, and **TikTok** (`9:16`, `16:9`, `1:1`; `720p` / `1080p` H.264/AAC MP4 with platform-safe bottom subtitle margins and optional ZIP archiving).
 
 ---
 

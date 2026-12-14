@@ -8,6 +8,7 @@ from scipy.signal import stft
 
 from app.core.config import Settings
 from app.core.media_tools import run_ffmpeg_command
+from app.models.schemas import AudioSignals
 
 
 @dataclass
@@ -168,3 +169,113 @@ def score_audio_window(
     above = win_exc >= threshold
     peaks = int(np.sum(above[1:] & ~above[:-1])) if len(above) > 1 else int(np.any(above))
     return score, round(active_ratio, 3), peaks
+
+
+def analyze_audio_intelligence_window(
+    profile: AudioEnergyProfile | None,
+    start: float,
+    end: float,
+    word_count: int,
+    text: str,
+) -> tuple[AudioSignals, float]:
+    """Classify shouting, laughter, unexpected sounds, excited reactions, conversation, and silence."""
+    mid_time = round(0.5 * (start + end), 2)
+    win_dur = max(1.0, end - start)
+    words_per_sec = word_count / win_dur
+
+    if profile is None or profile.times.size == 0:
+        conv_base = round(min(90.0, max(20.0, words_per_sec * 28.0)), 1)
+        return (
+            AudioSignals(
+                conversation_score=conv_base,
+                silence_ratio=0.35 if word_count < 8 else 0.15,
+                dominant_signal="conversation" if word_count >= 8 else "quiet",
+            ),
+            mid_time,
+        )
+
+    mask = (profile.times >= start) & (profile.times <= end)
+    if not np.any(mask):
+        return AudioSignals(silence_ratio=0.4, dominant_signal="quiet"), mid_time
+
+    win_times = profile.times[mask]
+    win_rms = profile.rms_norm[mask]
+    win_flux = profile.flux_norm[mask]
+    win_zcr = profile.zcr_norm[mask]
+    win_exc = profile.excitement_curve[mask]
+
+    global_med_rms = max(0.06, float(np.median(profile.rms_norm)))
+    silence_ratio = round(float(np.mean(win_rms < 0.15)), 3)
+    active_ratio = 1.0 - silence_ratio
+
+    # 1. Sudden shouting intensity (abrupt RMS surge > 2.2x baseline + top 95th percentile energy)
+    spike_ratio = float(np.mean(win_rms >= min(0.95, global_med_rms * 2.2)))
+    rms_p95 = float(np.percentile(win_rms, 95))
+    rms_std = float(np.std(win_rms))
+    shouting = round(min(100.0, max(5.0, (0.50 * rms_p95 + 0.35 * min(1.0, spike_ratio * 2.0) + 0.15 * min(1.0, rms_std * 3.0)) * 100.0)), 1)
+
+    # 2. Unexpected sound bursts (sharp spectral flux transient spikes relative to local median)
+    flux_p95 = float(np.percentile(win_flux, 95))
+    flux_med = float(np.median(win_flux))
+    transient_delta = max(0.0, flux_p95 - flux_med)
+    unexpected_sound = round(min(100.0, max(5.0, (0.55 * flux_p95 + 0.45 * min(1.0, transient_delta * 2.2)) * 100.0)), 1)
+
+    # 3. Laughter cadence (pulsed RMS modulation + high-ZCR vocal bursts + laugh cues)
+    if win_rms.size >= 4:
+        rms_diff = np.abs(np.diff(win_rms))
+        pulsed_modulation = float(np.mean(rms_diff))
+    else:
+        pulsed_modulation = 0.0
+    zcr_mean = float(np.mean(win_zcr))
+    laugh_cues = 1.0 if any(tok in text.lower() for tok in ("haha", "lol", "laugh", "funny", "bro", "dead", "wtf")) else 0.0
+    laughter = round(
+        min(
+            100.0,
+            max(5.0, (0.42 * min(1.0, pulsed_modulation * 5.0) + 0.33 * zcr_mean + 0.25 * laugh_cues) * 100.0),
+        ),
+        1,
+    )
+
+    # 4. Excited reaction (sustained high RMS + spectral flux + excitement envelope)
+    exc_mean = float(np.mean(win_exc))
+    exc_p90 = float(np.percentile(win_exc, 90))
+    excited_reaction = round(min(100.0, max(8.0, (0.55 * exc_p90 + 0.45 * exc_mean) * 100.0)), 1)
+
+    # 5. Emotional dialogue (active vocal speech + dynamic modulation without pure silence)
+    emotional_dialogue = round(
+        min(100.0, max(10.0, (0.45 * active_ratio + 0.35 * min(1.0, rms_std * 3.2) + 0.20 * exc_mean) * 100.0)),
+        1,
+    )
+
+    # 6. Conversation clarity (consistent 1.6-4.0 wps speech + active ratio + moderate dynamic stability)
+    wps_norm = min(1.0, words_per_sec / 3.2) if words_per_sec <= 4.5 else max(0.4, 1.0 - (words_per_sec - 4.5) * 0.15)
+    conversation = round(min(100.0, max(8.0, (0.55 * wps_norm + 0.45 * active_ratio) * 100.0)), 1)
+
+    candidates = {
+        "shouting": shouting,
+        "unexpected_sound": unexpected_sound,
+        "laughter": laughter,
+        "excited_reaction": excited_reaction,
+        "emotional_dialogue": emotional_dialogue,
+        "conversation": conversation,
+    }
+    dominant = max(candidates.items(), key=lambda kv: kv[1])[0]
+    if silence_ratio > 0.65 and word_count < 6:
+        dominant = "low_engagement"
+
+    peak_idx = int(np.argmax(win_exc))
+    peak_time = round(float(win_times[peak_idx]), 2)
+
+    return (
+        AudioSignals(
+            excited_reaction_score=excited_reaction,
+            shouting_intensity=shouting,
+            laughter_score=laughter,
+            emotional_dialogue_score=emotional_dialogue,
+            unexpected_sound_score=unexpected_sound,
+            conversation_score=conversation,
+            silence_ratio=silence_ratio,
+            dominant_signal=dominant,
+        ),
+        peak_time,
+    )

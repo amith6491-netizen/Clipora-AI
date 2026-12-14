@@ -20,6 +20,15 @@ YOUTUBE_HOSTS = {
     "youtu.be",
     "www.youtu.be",
 }
+AUTHORIZED_STREAM_HOSTS = {
+    *YOUTUBE_HOSTS,
+    "twitch.tv",
+    "www.twitch.tv",
+    "m.twitch.tv",
+    "clips.twitch.tv",
+    "kick.com",
+    "www.kick.com",
+}
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
 
 
@@ -33,6 +42,10 @@ class YouTubeMetadata:
     thumbnail_url: str | None
     valid_duration: bool
     validation_message: str | None
+    is_livestream_replay: bool = False
+    source_platform: str = "youtube"
+    resolution_label: str | None = None
+    view_count: int | None = None
 
 
 def validate_youtube_url(raw_url: str) -> tuple[str, str]:
@@ -60,7 +73,7 @@ def validate_youtube_url(raw_url: str) -> tuple[str, str]:
             video_key = qs["v"][0]
         else:
             segs = [s for s in parsed.path.split("/") if s]
-            if len(segs) >= 2 and segs[0] in {"shorts", "live", "embed"} and VIDEO_ID_RE.match(segs[1]):
+            if len(segs) >= 2 and segs[0] in {"shorts", "live", "embed", "v"} and VIDEO_ID_RE.match(segs[1]):
                 video_key = segs[1]
 
     if not video_key:
@@ -73,60 +86,144 @@ def validate_youtube_url(raw_url: str) -> tuple[str, str]:
     return normalized, video_key
 
 
+def validate_stream_source_url(raw_url: str) -> tuple[str, str, str]:
+    """Validate a YouTube video, YouTube livestream replay, or authorized gaming stream replay URL."""
+    cleaned = raw_url.strip()
+    if not cleaned:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Please paste a video or stream URL.")
+
+    parsed = urlparse(cleaned)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in {"http", "https"} or host not in AUTHORIZED_STREAM_HOSTS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Please enter a valid YouTube video/livestream URL or authorized public gaming stream "
+                "VOD URL (YouTube, Twitch VOD/Clip, or Kick)."
+            ),
+        )
+
+    if host in YOUTUBE_HOSTS:
+        norm, key = validate_youtube_url(cleaned)
+        return norm, key, "youtube"
+
+    segs = [s for s in parsed.path.split("/") if s]
+    if "twitch.tv" in host:
+        if "videos" in segs:
+            idx = segs.index("videos")
+            if idx + 1 < len(segs) and segs[idx + 1].isdigit():
+                return cleaned, f"twitch_{segs[idx + 1]}", "twitch"
+        if "clip" in segs or host == "clips.twitch.tv":
+            slug = segs[-1] if segs else ""
+            if re.match(r"^[A-Za-z0-9_-]{6,80}$", slug):
+                return cleaned, f"twitch_{slug[:16]}", "twitch"
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please provide a completed Twitch VOD (/videos/<id>) or Twitch Clip URL (active streams are not supported).",
+        )
+
+    if len(segs) >= 2:
+        slug = re.sub(r"[^A-Za-z0-9_-]", "", segs[-1])[:16] or "vod"
+        return cleaned, f"kick_{slug}", "kick"
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Could not identify a valid gaming stream recording ID in this URL.",
+    )
+
+
+def _classify_source_access_error(exc: Exception) -> HTTPException:
+    """Return clear ToS-respectful access/restriction messages without attempting bypasses."""
+    raw = str(exc)
+    lowered = raw.lower()
+    cleaned = raw.split("; please report this issue")[0].strip()
+
+    if any(m in lowered for m in ("drm", "widevine", "fairplay", "protected")):
+        return HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This stream is DRM-protected. Clipora respects copyright and access controls and cannot import DRM-protected media.",
+        )
+    if any(m in lowered for m in ("private video", "members-only", "join this channel", "sign in to confirm", "login required", "subscriber-only")):
+        return HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This video or stream replay is restricted (private, members-only, or login-gated). Only publicly accessible authorized sources are supported.",
+        )
+    if any(m in lowered for m in ("copyright", "blocked in your country", "not available in your country", "unavailable")):
+        return HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"This video is unavailable due to creator, regional, or copyright restrictions ({cleaned}).",
+        )
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail=f"Unable to read video metadata from this URL: {cleaned}",
+    )
+
+
 def fetch_youtube_metadata(raw_url: str, settings: Settings) -> YouTubeMetadata:
-    """Inspect YouTube video metadata and duration without downloading the full stream."""
+    """Inspect YouTube video, livestream replay, or authorized stream VOD metadata."""
     import yt_dlp
 
-    normalized_url, video_key = validate_youtube_url(raw_url)
-    ydl_opts = {
+    normalized_url, video_key, platform = validate_stream_source_url(raw_url)
+    ydl_opts: dict[str, object] = {
         "quiet": True,
         "no_warnings": True,
         "skip_download": True,
         "noplaylist": True,
         "extract_flat": False,
+        "socket_timeout": 20,
     }
+    if settings.ytdlp_proxy and settings.ytdlp_proxy.strip():
+        ydl_opts["proxy"] = settings.ytdlp_proxy.strip()
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(normalized_url, download=False)
     except Exception as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Unable to read YouTube video metadata: {exc}",
-        ) from exc
+        raise _classify_source_access_error(exc) from exc
 
     if not info:
-        raise HTTPException(status_code=422, detail="Could not retrieve metadata for this YouTube video.")
+        raise HTTPException(status_code=422, detail="Could not retrieve metadata for this video.")
+
+    min_dur = settings.min_video_duration_seconds
+    max_dur = settings.max_youtube_duration_seconds
 
     if info.get("is_live"):
         raise HTTPException(
             status_code=422,
-            detail="Active YouTube live streams are not supported. Please use a finished video under 20 minutes.",
+            detail=(
+                "Active live streams are not supported until finished. "
+                f"Please paste a completed video or livestream replay URL up to {format_duration_hms(max_dur)}."
+            ),
         )
 
     duration = float(info.get("duration") or 0.0)
     if duration <= 0:
-        raise HTTPException(status_code=422, detail="Could not determine the duration of this YouTube video.")
+        raise HTTPException(status_code=422, detail="Could not determine the duration of this video or replay.")
 
-    min_dur = settings.min_video_duration_seconds
-    max_dur = settings.max_video_duration_seconds
     valid = min_dur <= duration <= max_dur
     msg = None
     if not valid:
         msg = (
-            f"YouTube video duration is {format_duration_hms(duration)} ({duration:.0f}s). "
-            f"Videos must be under {format_duration_hms(max_dur)} (at least {format_duration_hms(min_dur)})."
+            f"Video duration is {format_duration_hms(duration)} ({duration:.0f}s). "
+            f"YouTube videos must be up to {format_duration_hms(max_dur)} (at least {format_duration_hms(min_dur)})."
         )
+
+    height = info.get("height")
+    res_label = f"{int(height)}p" if isinstance(height, (int, float)) and height > 0 else None
+    views = info.get("view_count")
 
     return YouTubeMetadata(
         url=normalized_url,
         video_key=video_key,
-        title=str(info.get("title") or f"YouTube Video {video_key}")[:120],
-        channel=str(info.get("channel") or info.get("uploader") or "YouTube"),
+        title=str(info.get("title") or f"Video {video_key}")[:120],
+        channel=str(info.get("channel") or info.get("uploader") or platform.capitalize()),
         duration=duration,
         thumbnail_url=info.get("thumbnail"),
         valid_duration=valid,
         validation_message=msg,
+        is_livestream_replay=bool(info.get("was_live", False)) or "/live/" in raw_url.lower(),
+        source_platform=platform,
+        resolution_label=res_label,
+        view_count=int(views) if isinstance(views, (int, float)) else None,
     )
 
 
@@ -164,16 +261,19 @@ def download_youtube_video(
         elif status_str == "finished":
             progress_callback(94.0, "Merging video and audio streams with FFmpeg…")
 
-    ydl_opts = {
+    ydl_opts: dict[str, object] = {
         "format": "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/bestvideo[height<=1080]+bestaudio/best",
         "outtmpl": out_template,
         "merge_output_format": "mp4",
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
+        "socket_timeout": 25,
         "ffmpeg_location": str(Path(bins.ffmpeg).parent),
         "progress_hooks": [_hook],
     }
+    if settings.ytdlp_proxy and settings.ytdlp_proxy.strip():
+        ydl_opts["proxy"] = settings.ytdlp_proxy.strip()
 
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         ydl.download([normalized_url])

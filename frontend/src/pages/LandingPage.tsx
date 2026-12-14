@@ -15,7 +15,7 @@ import {
 import { useAuth } from "../context/AuthContext";
 
 const WORKFLOW_STEPS = [
-  { step: "01", title: "Upload File or YouTube Link", desc: "Drag & drop MP4/MOV/MKV/WebM or paste any YouTube video under 20 min." },
+  { step: "01", title: "Upload File or YouTube Link", desc: "Drag & drop MP4/MOV/MKV/WebM (under 20 min) or paste any YouTube video up to 3 hours." },
   { step: "02", title: "Extract & Transcribe", desc: "FFmpeg extracts audio; Faster-Whisper transcribes word timings." },
   { step: "03", title: "Detect Scenes & Energy", desc: "PySceneDetect, OpenCV & acoustic analysis score visual/audio peaks." },
   { step: "04", title: "NLP Moment Ranking", desc: "Transformer embeddings identify funny, educational, motivational & key clips." },

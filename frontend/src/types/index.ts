@@ -6,23 +6,61 @@ export type MomentCategory =
   | "educational"
   | "engaging";
 
+export type GamingEvent =
+  | "epic_kill_clutch"
+  | "funny_gameplay"
+  | "unexpected_accident"
+  | "explosion_destruction"
+  | "police_chase_escape"
+  | "vehicle_crash"
+  | "streamer_reaction"
+  | "rage_moment"
+  | "surprising_discovery"
+  | "interesting_conversation"
+  | "epic_sequence"
+  | "unexpected_ending"
+  | "general_highlight";
+
 export type AspectRatio = "9:16" | "16:9" | "1:1";
 export type ExportQuality = "720p" | "1080p";
-export type SubtitlePreset = "bold_pop" | "minimal_clean" | "neon_box" | "classic_cinema";
+export type ExportPlatform = "youtube_shorts" | "instagram_reels" | "tiktok" | "custom";
+export type CompositionMode = "smart_track" | "gameplay_only" | "gameplay_facecam";
+export type CaptionAnimation = "word_highlight" | "pop_bounce" | "karaoke_fill" | "fade_slide" | "none";
+export type SubtitlePreset =
+  | "gaming_viral"
+  | "neon_gaming"
+  | "bold_yellow"
+  | "minimal_clean"
+  | "professional_creator"
+  | "bold_pop"
+  | "neon_box"
+  | "classic_cinema";
 export type SubtitlePosition = "bottom" | "center" | "top";
 export type VideoStatus = "uploaded" | "queued" | "processing" | "completed" | "failed" | "cancelled";
 export type PipelineStepState = "pending" | "running" | "completed" | "failed" | "cancelled";
 
 export interface SubtitleStyle {
   preset: SubtitlePreset;
+  font_family: string;
+  animation: CaptionAnimation;
   text_color: string;
   accent_color: string;
+  highlight_color: string;
   background_color: string;
   background_opacity: number;
   outline_color: string;
   font_size: number;
   position: SubtitlePosition;
   uppercase: boolean;
+  keyword_highlight: boolean;
+  auto_emojis: boolean;
+}
+
+export interface TranscriptWord {
+  word: string;
+  start: number;
+  end: number;
+  probability?: number;
 }
 
 export interface SubtitleCue {
@@ -30,6 +68,7 @@ export interface SubtitleCue {
   start: number;
   end: number;
   text: string;
+  words?: TranscriptWord[];
 }
 
 export interface ScoreBreakdown {
@@ -38,6 +77,64 @@ export interface ScoreBreakdown {
   visual_score: number;
   hook_score: number;
   completeness_score: number;
+  entertainment_score: number;
+  unexpectedness_score: number;
+  emotional_reaction_score: number;
+  visual_excitement_score: number;
+}
+
+export interface AudioSignals {
+  excited_reaction_score: number;
+  shouting_intensity: number;
+  laughter_score: number;
+  emotional_dialogue_score: number;
+  unexpected_sound_score: number;
+  conversation_score: number;
+  silence_ratio: number;
+  dominant_signal: string;
+}
+
+export interface FacecamBox {
+  detected: boolean;
+  corner: "top_left" | "top_right" | "bottom_left" | "bottom_right" | "none";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface SocialMediaContent {
+  youtube_titles: string[];
+  youtube_description: string;
+  instagram_caption: string;
+  hashtags: string[];
+  engagement_question: string;
+  suggested_category: string;
+}
+
+export interface ClipExplanation {
+  what_happens: string;
+  why_selected: string;
+  what_makes_interesting: string;
+  strongest_moment: string;
+  viral_score: number;
+  suggested_hook: string;
+}
+
+export interface ClipVersion {
+  version_id: string;
+  label: string;
+  created_at: string;
+  trim_start: number;
+  trim_end: number;
+  aspect_ratio: AspectRatio;
+  composition_mode: CompositionMode;
+  hook_text: string;
+  hook_enabled: boolean;
+  captions_enabled: boolean;
+  subtitle_style: SubtitleStyle;
+  subtitles: SubtitleCue[];
+  viral_score: number;
 }
 
 export interface RenderedVariant {
@@ -56,9 +153,18 @@ export interface Clip {
   title: string;
   category: MomentCategory;
   secondary_categories: MomentCategory[];
+  gaming_event: GamingEvent;
+  secondary_events: GamingEvent[];
+  detected_game: string | null;
   engagement_score: number;
+  viral_score: number;
   score_breakdown: ScoreBreakdown;
   ai_reason: string;
+  explanation: ClipExplanation;
+  hook_text: string;
+  alternative_hooks: string[];
+  hook_enabled: boolean;
+  hook_duration_seconds: number;
   transcript_text: string;
   original_start: number;
   original_end: number;
@@ -66,6 +172,12 @@ export interface Clip {
   trim_end: number;
   duration: number;
   aspect_ratio: AspectRatio;
+  composition_mode: CompositionMode;
+  facecam_box: FacecamBox;
+  export_platform: ExportPlatform;
+  audio_signals: AudioSignals;
+  social_content: SocialMediaContent;
+  versions: ClipVersion[];
   captions_enabled: boolean;
   subtitle_style: SubtitleStyle;
   subtitles: SubtitleCue[];
@@ -81,9 +193,16 @@ export interface ClipUpdatePayload {
   trim_start?: number;
   trim_end?: number;
   aspect_ratio?: AspectRatio;
+  composition_mode?: CompositionMode;
+  export_platform?: ExportPlatform;
+  hook_text?: string;
+  hook_enabled?: boolean;
+  hook_duration_seconds?: number;
   captions_enabled?: boolean;
   subtitle_style?: SubtitleStyle;
   subtitles?: SubtitleCue[];
+  save_version?: boolean;
+  version_label?: string;
 }
 
 export interface PipelineStep {
@@ -105,6 +224,8 @@ export interface AnalysisSummary {
   peak_audio_moments: number;
   candidate_windows_evaluated: number;
   shorts_generated: number;
+  detected_game?: string | null;
+  top_gaming_event?: GamingEvent | null;
 }
 
 export interface VideoProject {
@@ -121,6 +242,8 @@ export interface VideoProject {
   source_type: "upload" | "youtube" | "instagram";
   youtube_url?: string | null;
   instagram_url?: string | null;
+  is_livestream_replay?: boolean;
+  detected_game?: string | null;
   status: VideoStatus;
   progress: number;
   current_stage: string;
@@ -161,6 +284,7 @@ export interface SystemHealth {
   yt_dlp_available: boolean;
   min_video_duration_seconds: number;
   max_video_duration_seconds: number;
+  max_youtube_duration_seconds?: number;
 }
 
 export interface YouTubePreview {
@@ -172,6 +296,10 @@ export interface YouTubePreview {
   thumbnail_url: string | null;
   valid_duration: boolean;
   validation_message: string | null;
+  is_livestream_replay?: boolean;
+  source_platform?: string;
+  resolution_label?: string | null;
+  view_count?: number | null;
 }
 
 export interface User {

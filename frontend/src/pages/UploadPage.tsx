@@ -24,6 +24,7 @@ export function UploadPage() {
   const [sourceMode, setSourceMode] = useState<"file" | "youtube" | "instagram">("file");
   const [minDurationSec, setMinDurationSec] = useState(10);
   const [maxDurationSec, setMaxDurationSec] = useState(1200);
+  const [maxYoutubeDurationSec, setMaxYoutubeDurationSec] = useState(10800);
 
   // File upload state
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -53,6 +54,9 @@ export function UploadPage() {
       .then((health) => {
         setMinDurationSec(health.min_video_duration_seconds);
         setMaxDurationSec(health.max_video_duration_seconds);
+        if (health.max_youtube_duration_seconds) {
+          setMaxYoutubeDurationSec(health.max_youtube_duration_seconds);
+        }
       })
       .catch(() => {});
   }, []);
@@ -156,7 +160,14 @@ export function UploadPage() {
       return;
     }
     if (ytDurationInvalid) {
-      setError(ytPreview?.validation_message || "YouTube video duration exceeds the 20-minute limit.");
+      const hoursLabel =
+        maxYoutubeDurationSec >= 3600
+          ? `${(maxYoutubeDurationSec / 3600).toFixed(maxYoutubeDurationSec % 3600 === 0 ? 0 : 1)}-hour`
+          : `${Math.round(maxYoutubeDurationSec / 60)}-minute`;
+      setError(
+        ytPreview?.validation_message ||
+          `YouTube video duration exceeds the ${hoursLabel} limit.`
+      );
       return;
     }
 
@@ -183,7 +194,11 @@ export function UploadPage() {
       <div>
         <h1 className="text-2xl font-bold text-white">Upload or Import Video</h1>
         <p className="mt-1 text-sm text-slate-400">
-          Upload a local file (MP4, MOV, MKV, WebM) or paste a YouTube link under {Math.round(maxDurationSec / 60)} minutes to generate AI shorts — or switch to Instagram Reel / Video to download directly in high quality.
+          Upload a local file (MP4, MOV, MKV, WebM, under {Math.round(maxDurationSec / 60)} minutes) or paste a YouTube link up to{" "}
+          {maxYoutubeDurationSec >= 3600
+            ? `${(maxYoutubeDurationSec / 3600).toFixed(maxYoutubeDurationSec % 3600 === 0 ? 0 : 1)} hours`
+            : `${Math.round(maxYoutubeDurationSec / 60)} minutes`}{" "}
+          to generate AI shorts — or switch to Instagram Reel / Video to download directly in high quality.
         </p>
       </div>
 
@@ -263,9 +278,13 @@ export function UploadPage() {
           ) : (
             <div className="rounded-2xl border border-white/10 bg-[#0d121f] p-5 sm:p-6 space-y-5">
               <div className="space-y-2">
-                <label className="text-sm font-semibold text-white">YouTube Video URL</label>
+                <label className="text-sm font-semibold text-white">YouTube / Livestream Replay / Gaming VOD URL</label>
                 <p className="text-xs text-slate-400">
-                  Paste any public YouTube video, Shorts, or recorded stream link under {Math.round(maxDurationSec / 60)} minutes.
+                  Paste a public YouTube video, YouTube livestream replay, or authorized gaming stream VOD URL up to{" "}
+                  {maxYoutubeDurationSec >= 3600
+                    ? `${(maxYoutubeDurationSec / 3600).toFixed(maxYoutubeDurationSec % 3600 === 0 ? 0 : 1)} hours (${Math.round(maxYoutubeDurationSec / 60)} minutes)`
+                    : `${Math.round(maxYoutubeDurationSec / 60)} minutes`}
+                  . Clipora respects copyright and DRM restrictions.
                 </p>
                 <div className="flex flex-col gap-2.5 sm:flex-row">
                   <div className="relative flex-1">
@@ -279,7 +298,7 @@ export function UploadPage() {
                         setYtPreview(null);
                         setError(null);
                       }}
-                      placeholder="https://www.youtube.com/watch?v=..."
+                      placeholder="https://www.youtube.com/watch?v=... or /live/..."
                       className="w-full rounded-xl border border-white/10 bg-[#121829] py-2.5 pl-10 pr-3 text-sm text-white placeholder:text-slate-500 focus:border-violet-500 focus:outline-none"
                     />
                   </div>
@@ -312,10 +331,26 @@ export function UploadPage() {
                       />
                     )}
                     <div className="min-w-0 flex-1 space-y-1.5">
-                      <h3 className="line-clamp-2 text-sm font-semibold text-white">{ytPreview.title}</h3>
-                      <p className="text-xs text-slate-400">Channel: {ytPreview.channel}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="line-clamp-2 text-sm font-semibold text-white">{ytPreview.title}</h3>
+                        {ytPreview.is_livestream_replay && (
+                          <span className="rounded-md bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold uppercase text-rose-200 border border-rose-500/30">
+                            Livestream Replay
+                          </span>
+                        )}
+                        {ytPreview.resolution_label && (
+                          <span className="rounded-md bg-cyan-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-cyan-200 border border-cyan-500/30">
+                            {ytPreview.resolution_label}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-400">
+                        Channel: {ytPreview.channel}
+                        {ytPreview.source_platform ? ` • ${ytPreview.source_platform.toUpperCase()}` : ""}
+                      </p>
                       <p className="font-mono text-xs text-slate-300">
                         Duration: {formatDuration(ytPreview.duration)}
+                        {ytPreview.view_count ? ` • ${ytPreview.view_count.toLocaleString()} views` : ""}
                       </p>
                     </div>
                   </div>

@@ -3,8 +3,11 @@ import type {
   AuthResponse,
   Clip,
   ClipUpdatePayload,
+  CompositionMode,
+  ExportPlatform,
   ExportQuality,
   ExportRecord,
+  GamingEvent,
   InstagramDownload,
   MomentCategory,
   ProgressEventPayload,
@@ -235,9 +238,15 @@ export const api = {
   getTranscript: (videoId: string) =>
     requestJson<TranscriptPayload>(`/api/videos/${videoId}/transcript`),
 
-  listClips: (videoId: string, category?: MomentCategory | "all", sortBy: "score" | "timeline" | "duration" = "score") => {
+  listClips: (
+    videoId: string,
+    category?: MomentCategory | "all",
+    sortBy: "viral_score" | "score" | "timeline" | "duration" = "viral_score",
+    gamingEvent?: GamingEvent | "all"
+  ) => {
     const params = new URLSearchParams({ sort_by: sortBy });
     if (category && category !== "all") params.set("category", category);
+    if (gamingEvent && gamingEvent !== "all") params.set("gaming_event", gamingEvent);
     return requestJson<Clip[]>(`/api/videos/${videoId}/clips?${params.toString()}`);
   },
   getClip: (clipId: string) => requestJson<Clip>(`/api/clips/${clipId}`),
@@ -249,24 +258,76 @@ export const api = {
     }),
   regenerateAutoCaptions: (clipId: string) =>
     requestJson<Clip>(`/api/clips/${clipId}/auto-captions`, { method: "POST" }),
-  renderClip: (clipId: string, quality: ExportQuality, aspectRatio?: AspectRatio) =>
+  regenerateHooks: (clipId: string) =>
+    requestJson<Clip>(`/api/clips/${clipId}/hooks`, { method: "POST" }),
+  regenerateSocialContent: (clipId: string) =>
+    requestJson<Clip>(`/api/clips/${clipId}/social-content`, { method: "POST" }),
+  regenerateClip: (clipId: string) =>
+    requestJson<Clip>(`/api/clips/${clipId}/regenerate`, { method: "POST" }),
+  restoreClipVersion: (clipId: string, versionId: string) =>
+    requestJson<Clip>(`/api/clips/${clipId}/versions/${versionId}/restore`, { method: "POST" }),
+  renderClip: (
+    clipId: string,
+    quality: ExportQuality,
+    aspectRatio?: AspectRatio,
+    options?: {
+      export_platform?: ExportPlatform;
+      composition_mode?: CompositionMode;
+      captions_enabled?: boolean;
+      hook_enabled?: boolean;
+    }
+  ) =>
     requestJson<Clip>(`/api/clips/${clipId}/render`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ quality, aspect_ratio: aspectRatio }),
+      body: JSON.stringify({
+        quality,
+        aspect_ratio: aspectRatio,
+        export_platform: options?.export_platform,
+        composition_mode: options?.composition_mode,
+        captions_enabled: options?.captions_enabled,
+        hook_enabled: options?.hook_enabled,
+      }),
     }),
 
   listExports: (videoId?: string) =>
     requestJson<ExportRecord[]>(videoId ? `/api/videos/${videoId}/exports` : "/api/exports"),
-  exportZip: (videoId: string, quality: ExportQuality, clipIds?: string[]) =>
+  exportZip: (
+    videoId: string,
+    quality: ExportQuality,
+    clipIds?: string[],
+    exportPlatform?: ExportPlatform
+  ) =>
     requestJson<ExportRecord>(`/api/videos/${videoId}/export-zip`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ quality, clip_ids: clipIds }),
+      body: JSON.stringify({
+        quality,
+        clip_ids: clipIds,
+        export_platform: exportPlatform,
+      }),
     }),
-  getClipDownloadUrl: (clipId: string, quality: ExportQuality, aspectRatio?: AspectRatio) => {
+  getClipDownloadUrl: (
+    clipId: string,
+    quality: ExportQuality,
+    aspectRatio?: AspectRatio,
+    options?: {
+      export_platform?: ExportPlatform;
+      composition_mode?: CompositionMode;
+      captions_enabled?: boolean;
+      hook_enabled?: boolean;
+    }
+  ) => {
     const params = new URLSearchParams({ quality });
     if (aspectRatio) params.set("aspect_ratio", aspectRatio);
+    if (options?.export_platform) params.set("export_platform", options.export_platform);
+    if (options?.composition_mode) params.set("composition_mode", options.composition_mode);
+    if (options?.captions_enabled !== undefined) {
+      params.set("captions_enabled", String(options.captions_enabled));
+    }
+    if (options?.hook_enabled !== undefined) {
+      params.set("hook_enabled", String(options.hook_enabled));
+    }
     return resolveApiUrl(`/api/clips/${clipId}/download?${params.toString()}`);
   },
 
@@ -372,22 +433,268 @@ export const CATEGORY_META: Record<
   },
 };
 
+export const GAMING_EVENT_META: Record<
+  GamingEvent,
+  {
+    label: string;
+    icon: string;
+    colorClass: string;
+    bgClass: string;
+    borderClass: string;
+  }
+> = {
+  epic_kill_clutch: {
+    label: "Epic Kill / Clutch",
+    icon: "🎯",
+    colorClass: "text-rose-300",
+    bgClass: "bg-rose-500/15",
+    borderClass: "border-rose-500/30",
+  },
+  funny_gameplay: {
+    label: "Funny Gameplay",
+    icon: "😂",
+    colorClass: "text-amber-300",
+    bgClass: "bg-amber-500/15",
+    borderClass: "border-amber-500/30",
+  },
+  unexpected_accident: {
+    label: "Unexpected Fail",
+    icon: "💥",
+    colorClass: "text-orange-300",
+    bgClass: "bg-orange-500/15",
+    borderClass: "border-orange-500/30",
+  },
+  explosion_destruction: {
+    label: "Explosion & Chaos",
+    icon: "🔥",
+    colorClass: "text-red-300",
+    bgClass: "bg-red-500/15",
+    borderClass: "border-red-500/30",
+  },
+  police_chase_escape: {
+    label: "Police Chase",
+    icon: "🚨",
+    colorClass: "text-sky-300",
+    bgClass: "bg-sky-500/15",
+    borderClass: "border-sky-500/30",
+  },
+  vehicle_crash: {
+    label: "Vehicle Crash",
+    icon: "🏎️",
+    colorClass: "text-yellow-300",
+    bgClass: "bg-yellow-500/15",
+    borderClass: "border-yellow-500/30",
+  },
+  streamer_reaction: {
+    label: "Streamer Reaction",
+    icon: "😱",
+    colorClass: "text-fuchsia-300",
+    bgClass: "bg-fuchsia-500/15",
+    borderClass: "border-fuchsia-500/30",
+  },
+  rage_moment: {
+    label: "Rage Moment",
+    icon: "🤬",
+    colorClass: "text-pink-300",
+    bgClass: "bg-pink-500/15",
+    borderClass: "border-pink-500/30",
+  },
+  surprising_discovery: {
+    label: "Surprise Discovery",
+    icon: "🤯",
+    colorClass: "text-cyan-300",
+    bgClass: "bg-cyan-500/15",
+    borderClass: "border-cyan-500/30",
+  },
+  interesting_conversation: {
+    label: "Dialogue / Banter",
+    icon: "🎙️",
+    colorClass: "text-indigo-300",
+    bgClass: "bg-indigo-500/15",
+    borderClass: "border-indigo-500/30",
+  },
+  epic_sequence: {
+    label: "Epic Sequence",
+    icon: "⚡",
+    colorClass: "text-emerald-300",
+    bgClass: "bg-emerald-500/15",
+    borderClass: "border-emerald-500/30",
+  },
+  unexpected_ending: {
+    label: "Plot Twist Ending",
+    icon: "💀",
+    colorClass: "text-violet-300",
+    bgClass: "bg-violet-500/15",
+    borderClass: "border-violet-500/30",
+  },
+  general_highlight: {
+    label: "Highlight",
+    icon: "✨",
+    colorClass: "text-slate-300",
+    bgClass: "bg-slate-500/15",
+    borderClass: "border-slate-500/30",
+  },
+};
+
+export const PLATFORM_PRESETS: Record<
+  ExportPlatform,
+  {
+    label: string;
+    aspectRatio: AspectRatio;
+    quality: ExportQuality;
+    description: string;
+  }
+> = {
+  youtube_shorts: {
+    label: "YouTube Shorts",
+    aspectRatio: "9:16",
+    quality: "1080p",
+    description: "9:16 vertical HD with Shorts-safe bottom caption margin",
+  },
+  instagram_reels: {
+    label: "Instagram Reels",
+    aspectRatio: "9:16",
+    quality: "1080p",
+    description: "9:16 Reels framing clear of bottom caption overlay",
+  },
+  tiktok: {
+    label: "TikTok",
+    aspectRatio: "9:16",
+    quality: "1080p",
+    description: "9:16 TikTok framing clear of right-side icons & UI",
+  },
+  custom: {
+    label: "Custom Export",
+    aspectRatio: "9:16",
+    quality: "1080p",
+    description: "Use your manual aspect ratio & resolution controls",
+  },
+};
+
+export const PRIMARY_SUBTITLE_PRESETS: SubtitlePreset[] = [
+  "gaming_viral",
+  "neon_gaming",
+  "bold_yellow",
+  "minimal_clean",
+  "professional_creator",
+];
+
 export const SUBTITLE_PRESETS: Record<
   SubtitlePreset,
   { label: string; description: string; defaults: Partial<SubtitleStyle> }
 > = {
+  gaming_viral: {
+    label: "Gaming Viral",
+    description: "Word-pop gaming highlights with vibrant yellow word sweep",
+    defaults: {
+      preset: "gaming_viral",
+      font_family: "Impact",
+      animation: "pop_bounce",
+      text_color: "#FFFFFF",
+      accent_color: "#A855F7",
+      highlight_color: "#FACC15",
+      background_color: "#090D16",
+      background_opacity: 0.72,
+      outline_color: "#000000",
+      font_size: 38,
+      uppercase: true,
+      keyword_highlight: true,
+      auto_emojis: true,
+    },
+  },
+  neon_gaming: {
+    label: "Neon Gaming",
+    description: "Cyber-cyan glow with neon karaoke highlighting",
+    defaults: {
+      preset: "neon_gaming",
+      font_family: "Arial Black",
+      animation: "word_highlight",
+      text_color: "#F8FAFC",
+      accent_color: "#22D3EE",
+      highlight_color: "#38BDF8",
+      background_color: "#3B0764",
+      background_opacity: 0.8,
+      outline_color: "#020617",
+      font_size: 36,
+      uppercase: true,
+      keyword_highlight: true,
+      auto_emojis: true,
+    },
+  },
+  bold_yellow: {
+    label: "Bold Yellow",
+    description: "Classic viral punchy yellow captions with heavy dark stroke",
+    defaults: {
+      preset: "bold_yellow",
+      font_family: "Impact",
+      animation: "karaoke_fill",
+      text_color: "#FDE047",
+      accent_color: "#F97316",
+      highlight_color: "#FFFFFF",
+      background_color: "#000000",
+      background_opacity: 0.45,
+      outline_color: "#000000",
+      font_size: 38,
+      uppercase: true,
+      keyword_highlight: true,
+      auto_emojis: true,
+    },
+  },
+  minimal_clean: {
+    label: "Minimal Clean",
+    description: "Subtle editorial captions with crisp outline & smooth fade",
+    defaults: {
+      preset: "minimal_clean",
+      font_family: "DejaVu Sans",
+      animation: "fade_slide",
+      text_color: "#F8FAFC",
+      accent_color: "#38BDF8",
+      highlight_color: "#38BDF8",
+      background_color: "#000000",
+      background_opacity: 0.0,
+      outline_color: "#0F172A",
+      font_size: 30,
+      uppercase: false,
+      keyword_highlight: false,
+      auto_emojis: false,
+    },
+  },
+  professional_creator: {
+    label: "Professional Creator",
+    description: "Balanced studio creator look with subtle highlight clarity",
+    defaults: {
+      preset: "professional_creator",
+      font_family: "DejaVu Sans",
+      animation: "word_highlight",
+      text_color: "#FFFFFF",
+      accent_color: "#8B5CF6",
+      highlight_color: "#A78BFA",
+      background_color: "#0B0F19",
+      background_opacity: 0.68,
+      outline_color: "#090D16",
+      font_size: 34,
+      uppercase: false,
+      keyword_highlight: true,
+      auto_emojis: false,
+    },
+  },
   bold_pop: {
     label: "Bold Pop",
     description: "High-contrast social hook style with punchy background box",
     defaults: {
       preset: "bold_pop",
+      font_family: "DejaVu Sans",
+      animation: "pop_bounce",
       text_color: "#FFFFFF",
       accent_color: "#A855F7",
+      highlight_color: "#FACC15",
       background_color: "#0B0F19",
       background_opacity: 0.78,
       outline_color: "#000000",
       font_size: 36,
       uppercase: true,
+      keyword_highlight: true,
+      auto_emojis: true,
     },
   },
   neon_box: {
@@ -395,27 +702,18 @@ export const SUBTITLE_PRESETS: Record<
     description: "Vibrant studio badge behind bold kinetic captions",
     defaults: {
       preset: "neon_box",
+      font_family: "DejaVu Sans",
+      animation: "word_highlight",
       text_color: "#FFFFFF",
       accent_color: "#22D3EE",
+      highlight_color: "#22D3EE",
       background_color: "#5B21B6",
       background_opacity: 0.85,
       outline_color: "#090D16",
       font_size: 34,
       uppercase: false,
-    },
-  },
-  minimal_clean: {
-    label: "Minimal Clean",
-    description: "Subtle editorial captions with crisp dark outline",
-    defaults: {
-      preset: "minimal_clean",
-      text_color: "#F8FAFC",
-      accent_color: "#38BDF8",
-      background_color: "#000000",
-      background_opacity: 0.0,
-      outline_color: "#0F172A",
-      font_size: 30,
-      uppercase: false,
+      keyword_highlight: true,
+      auto_emojis: true,
     },
   },
   classic_cinema: {
@@ -423,13 +721,37 @@ export const SUBTITLE_PRESETS: Record<
     description: "Warm broadcast subtitle look with strong drop shadow",
     defaults: {
       preset: "classic_cinema",
+      font_family: "DejaVu Sans",
+      animation: "fade_slide",
       text_color: "#FEF08A",
       accent_color: "#FBBF24",
+      highlight_color: "#FBBF24",
       background_color: "#000000",
       background_opacity: 0.45,
       outline_color: "#111827",
       font_size: 32,
       uppercase: false,
+      keyword_highlight: false,
+      auto_emojis: false,
     },
   },
 };
+
+export function normalizeSubtitleStyle(style?: Partial<SubtitleStyle> | null): SubtitleStyle {
+  return {
+    preset: style?.preset ?? "gaming_viral",
+    font_family: style?.font_family ?? "DejaVu Sans",
+    animation: style?.animation ?? "word_highlight",
+    font_size: style?.font_size ?? 36,
+    text_color: style?.text_color ?? "#FFFFFF",
+    accent_color: style?.accent_color ?? "#A855F7",
+    highlight_color: style?.highlight_color ?? "#FACC15",
+    background_color: style?.background_color ?? "#0B0F19",
+    background_opacity: style?.background_opacity ?? 0.72,
+    outline_color: style?.outline_color ?? "#000000",
+    position: style?.position ?? "bottom",
+    uppercase: style?.uppercase ?? true,
+    keyword_highlight: style?.keyword_highlight ?? true,
+    auto_emojis: style?.auto_emojis ?? true,
+  };
+}

@@ -59,6 +59,10 @@ async def preview_youtube_video(payload: YouTubePreviewIn, request: Request) -> 
         thumbnail_url=meta.thumbnail_url,
         valid_duration=meta.valid_duration,
         validation_message=meta.validation_message,
+        is_livestream_replay=meta.is_livestream_replay,
+        source_platform=meta.source_platform,
+        resolution_label=meta.resolution_label,
+        view_count=meta.view_count,
     )
 
 
@@ -92,7 +96,7 @@ async def import_youtube_video(
         "_id": video_id,
         "user_id": str(current_user["_id"]) if current_user else None,
         "title": clean_title[:120],
-        "original_filename": f"youtube_{meta.video_key}.mp4",
+        "original_filename": f"{meta.source_platform}_{meta.video_key}.mp4",
         "format_ext": ".mp4",
         "size_bytes": 0,
         "duration": round(meta.duration, 3),
@@ -102,6 +106,7 @@ async def import_youtube_video(
         "has_audio": True,
         "source_type": "youtube",
         "youtube_url": meta.url,
+        "is_livestream_replay": meta.is_livestream_replay,
         "status": "queued" if payload.auto_process else "uploaded",
         "progress": 0.0,
         "current_stage": "youtube_download" if payload.auto_process else "uploaded",

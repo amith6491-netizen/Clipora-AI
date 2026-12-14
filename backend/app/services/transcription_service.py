@@ -151,12 +151,49 @@ def transcribe_audio_with_whisper(
     return results, language
 
 
+_EVENT_EMOJI_MAP: dict[str, str] = {
+    "epic_kill_clutch": "🎯",
+    "funny_gameplay": "😂",
+    "unexpected_accident": "💀",
+    "explosion_destruction": "💥",
+    "police_chase_escape": "🚨",
+    "vehicle_crash": "🚗",
+    "streamer_reaction": "😱",
+    "rage_moment": "🤬",
+    "surprising_discovery": "👀",
+    "interesting_conversation": "💬",
+    "epic_sequence": "🔥",
+    "unexpected_ending": "🤯",
+}
+
+
+def suggest_cue_emoji(text: str, gaming_event: str | None = None) -> str | None:
+    low = text.lower()
+    if any(w in low for w in ("boom", "explode", "explosion", "rpg", "grenade", "creeper", "blast")):
+        return "💥"
+    if any(w in low for w in ("haha", "lol", "funny", "laugh", "joke", "bro")):
+        return "😂"
+    if any(w in low for w in ("police", "cops", "wanted", "chase", "siren", "escape")):
+        return "🚨"
+    if any(w in low for w in ("crash", "car", "bike", "flipped", "wreck")):
+        return "💀"
+    if any(w in low for w in ("clutch", "headshot", "sniper", "win", "booyah", "insane")):
+        return "🔥"
+    if any(w in low for w in ("secret", "hidden", "found", "diamond", "rare")):
+        return "👀"
+    if "?" in text or "!" in text:
+        return _EVENT_EMOJI_MAP.get(gaming_event or "", "⚡")
+    return None
+
+
 def build_subtitle_cues_from_segments(
     segments: list[TranscriptSegment],
     clip_start: float,
     clip_end: float,
     max_words_per_cue: int = 5,
     max_cue_duration: float = 2.6,
+    gaming_event: str | None = None,
+    auto_emojis: bool = False,
 ) -> list[SubtitleCue]:
     """Generate tight, readable subtitle cues aligned to Faster-Whisper word timestamps."""
     clip_words: list[TranscriptWord] = []
@@ -194,12 +231,17 @@ def build_subtitle_cues_from_segments(
         end_t = min(clip_end, max(start_t + 0.25, chunk[-1].end))
         text = " ".join(w.word for w in chunk).strip()
         if text and end_t > start_t:
+            if auto_emojis and len(cues) % 2 == 0:
+                emoji = suggest_cue_emoji(text, gaming_event)
+                if emoji and emoji not in text:
+                    text = f"{text} {emoji}"
             cues.append(
                 SubtitleCue(
                     id=f"cue-{len(cues) + 1}",
                     start=round(start_t, 3),
                     end=round(end_t, 3),
                     text=text,
+                    words=[TranscriptWord(**w.model_dump()) for w in chunk],
                 )
             )
         chunk.clear()

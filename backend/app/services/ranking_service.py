@@ -4,10 +4,35 @@ import re
 import numpy as np
 
 from app.core.config import Settings
-from app.models.schemas import MomentCategory, ScoreBreakdown, TranscriptSegment, TranscriptWord
-from app.services.audio_service import AudioEnergyProfile, score_audio_window
-from app.services.nlp_service import NlpWindowEvaluation, evaluate_candidates_nlp
-from app.services.scene_service import VisualTimelineProfile, score_visual_window
+from app.models.schemas import (
+    AudioSignals,
+    ClipExplanation,
+    FacecamBox,
+    GamingEvent,
+    MomentCategory,
+    ScoreBreakdown,
+    SocialMediaContent,
+    TranscriptSegment,
+    TranscriptWord,
+)
+from app.services.audio_service import (
+    AudioEnergyProfile,
+    analyze_audio_intelligence_window,
+    score_audio_window,
+)
+from app.services.nlp_service import (
+    GAMING_EVENT_LABELS,
+    NlpWindowEvaluation,
+    classify_gaming_event,
+    evaluate_candidates_nlp,
+    generate_clip_hooks,
+    generate_social_content,
+)
+from app.services.scene_service import (
+    VisualTimelineProfile,
+    analyze_visual_window,
+    score_visual_window,
+)
 
 
 @dataclass
@@ -35,6 +60,17 @@ class RankedClipCandidate:
     scene_cuts: int
     audio_peaks: int
     embedding: np.ndarray | None
+    viral_score: float = 0.0
+    gaming_event: GamingEvent = "general_highlight"
+    secondary_events: list[GamingEvent] | None = None
+    detected_game: str | None = None
+    hook_text: str = ""
+    alternative_hooks: list[str] | None = None
+    explanation: ClipExplanation | None = None
+    social_content: SocialMediaContent | None = None
+    audio_signals: AudioSignals | None = None
+    facecam_box: FacecamBox | None = None
+    action_center_x: float = 0.5
 
 
 def _flatten_words(segments: list[TranscriptSegment]) -> list[TranscriptWord]:
@@ -209,7 +245,7 @@ def _build_candidate_windows(
         uncovered_ratio = sum(1 for c in covered_bins if not c) / len(covered_bins)
         if len(candidates) < 12 or uncovered_ratio > 0.25:
             win_lengths = (min_clip, min(max_clip, max(min_clip + 2.0, 14.0)))
-            step = max(4.0, min_clip * 0.5)
+            step = max(max(4.0, min_clip * 0.5), video_duration / 360.0)
             t = 0.0
             while t + min_clip <= video_duration + 0.01:
                 for win_len in win_lengths:
@@ -242,15 +278,21 @@ def _token_jaccard(a: str, b: str) -> float:
     return len(ta & tb) / len(ta | tb)
 
 
-def select_and_rank_shorts(
+def _format_mmss(sec: float) -> str:
+    m = int(max(0.0, sec) // 60)
+    s = max(0.0, sec) % 60
+    return f"{m}:{s:04.1f}"
+
+
+def build_and_score_all_candidates(
     segments: list[TranscriptSegment],
     audio_profile: AudioEnergyProfile | None,
     visual_profile: VisualTimelineProfile | None,
     video_duration: float,
-    target_shorts_count: int,
     settings: Settings,
-) -> tuple[list[RankedClipCandidate], int]:
-    """Generate 5-15 non-overlapping 10-20s ranked clips with multimodal scoring & deduplication."""
+    project_title: str = "",
+) -> list[RankedClipCandidate]:
+    """Evaluate and score all candidate windows using the 6-part viral formula + multimodal intelligence."""
     min_clip = settings.min_clip_duration_seconds
     max_clip = settings.max_clip_duration_seconds
 
@@ -262,40 +304,154 @@ def select_and_rank_shorts(
         max_clip=max_clip,
     )
     if not raw_windows:
-        return [], 0
+        return []
 
     full_text = " ".join(seg.text for seg in segments).strip() or "Video highlight transcript"
     nlp_evals = evaluate_candidates_nlp(
         candidate_texts=[w[2] for w in raw_windows],
         full_transcript_text=full_text,
         settings=settings,
+        project_title=project_title,
     )
 
     scored: list[RankedClipCandidate] = []
     for (start_t, end_t, text, completeness), nlp_ev in zip(raw_windows, nlp_evals):
         audio_score, speech_ratio, audio_peaks = score_audio_window(audio_profile, start_t, end_t)
-        visual_score, scene_cuts, crop_x = score_visual_window(visual_profile, start_t, end_t)
-
-        # Penalize largely silent gaps in audio if speech was sparse
-        effective_audio = audio_score * (0.75 + 0.25 * speech_ratio)
-        engagement = (
-            0.42 * nlp_ev.nlp_score
-            + 0.22 * effective_audio
-            + 0.14 * visual_score
-            + 0.14 * nlp_ev.hook_score
-            + 0.08 * completeness
+        vis = analyze_visual_window(visual_profile, start_t, end_t)
+        word_count = len(re.findall(r"[a-zA-Z0-9']+", text))
+        audio_signals, peak_audio_t = analyze_audio_intelligence_window(
+            audio_profile, start_t, end_t, word_count, text
         )
-        engagement = round(min(98.5, max(18.0, engagement)), 1)
 
-        reasons: list[str] = [f"Strong {nlp_ev.primary_category} signal ({nlp_ev.category_scores[nlp_ev.primary_category]:.0f}/100)"]
-        if nlp_ev.hook_score >= 65:
-            reasons.append("compelling opening hook")
-        if audio_peaks > 0 or audio_score >= 65:
-            reasons.append(f"elevated vocal energy ({audio_score:.0f}/100)")
-        if scene_cuts > 0:
-            reasons.append(f"{scene_cuts} dynamic scene transition{'s' if scene_cuts > 1 else ''}")
-        if completeness >= 95:
-            reasons.append("complete sentence arc")
+        # Penalize largely silent gaps / low-engagement sections
+        silence_penalty = max(0.55, 1.0 - max(0.0, audio_signals.silence_ratio - 0.35) * 0.65)
+        effective_audio = audio_score * (0.75 + 0.25 * speech_ratio) * silence_penalty
+
+        gaming_event, secondary_events = classify_gaming_event(
+            nlp_ev.gaming_event_scores,
+            audio_signals,
+            vis.visual_surprise_score,
+            nlp_ev.detected_game,
+        )
+
+        # 6-Factor Viral Scoring System:
+        # Entertainment 25% + Hook 20% + Unexpectedness 20% + Emotional reaction 15% + Visual excitement 10% + Story completeness 10%
+        entertainment = round(
+            min(
+                100.0,
+                max(
+                    10.0,
+                    (
+                        0.55 * nlp_ev.nlp_score
+                        + 0.25 * max(audio_signals.laughter_score, audio_signals.excited_reaction_score)
+                        + 0.20 * effective_audio
+                    )
+                    * silence_penalty,
+                ),
+            ),
+            2,
+        )
+        hook_val = round(nlp_ev.hook_score, 2)
+        unexpectedness = round(
+            min(
+                100.0,
+                max(
+                    10.0,
+                    0.40 * nlp_ev.unexpectedness_text_score
+                    + 0.35 * audio_signals.unexpected_sound_score
+                    + 0.25 * vis.visual_surprise_score,
+                ),
+            ),
+            2,
+        )
+        emotional_reaction = round(
+            min(
+                100.0,
+                max(
+                    10.0,
+                    0.45 * max(audio_signals.excited_reaction_score, audio_signals.shouting_intensity, audio_signals.laughter_score)
+                    + 0.30 * audio_signals.emotional_dialogue_score
+                    + 0.25 * nlp_ev.sentiment_intensity,
+                ),
+            ),
+            2,
+        )
+        visual_excitement = round(
+            min(100.0, max(12.0, 0.65 * vis.visual_score + 0.35 * vis.visual_surprise_score)),
+            2,
+        )
+        story_completeness = round(completeness, 2)
+
+        viral_score = round(
+            min(
+                98.8,
+                max(
+                    16.0,
+                    0.25 * entertainment
+                    + 0.20 * hook_val
+                    + 0.20 * unexpectedness
+                    + 0.15 * emotional_reaction
+                    + 0.10 * visual_excitement
+                    + 0.10 * story_completeness,
+                ),
+            ),
+            1,
+        )
+
+        top_terms = nlp_ev.top_terms or []
+        hook_text, alt_hooks = generate_clip_hooks(
+            text=text,
+            title=nlp_ev.title,
+            gaming_event=gaming_event,
+            detected_game=nlp_ev.detected_game,
+            top_terms=top_terms,
+        )
+        social_content = generate_social_content(
+            title=nlp_ev.title,
+            text=text,
+            hook_text=hook_text,
+            gaming_event=gaming_event,
+            detected_game=nlp_ev.detected_game,
+            category=nlp_ev.primary_category,
+            top_terms=top_terms,
+        )
+
+        event_label = GAMING_EVENT_LABELS.get(gaming_event, "Highlight Moment")
+        reasons: list[str] = [f"{event_label} ({viral_score:.0f}/100 viral score)"]
+        if unexpectedness >= 60:
+            reasons.append("high unexpectedness spike")
+        if audio_signals.dominant_signal not in ("quiet", "low_engagement"):
+            reasons.append(f"strong {audio_signals.dominant_signal.replace('_', ' ')} audio")
+        if vis.scene_cuts > 0:
+            reasons.append(f"{vis.scene_cuts} dynamic scene transition{'s' if vis.scene_cuts > 1 else ''}")
+
+        # Pick strongest timestamp between audio excitement peak and visual flash/motion peak
+        strongest_abs = peak_audio_t if audio_signals.excited_reaction_score >= vis.visual_surprise_score else vis.peak_visual_time_sec
+        strongest_rel = max(0.0, strongest_abs - start_t)
+        strongest_desc = (
+            f"{_format_mmss(strongest_abs)} ({strongest_rel:.1f}s into clip) — "
+            f"Peak {audio_signals.dominant_signal.replace('_', ' ')} & visual intensity"
+        )
+        snippet_clean = " ".join(text.split()[:26])
+        if len(text.split()) > 26:
+            snippet_clean += "…"
+
+        explanation = ClipExplanation(
+            what_happens=f"{event_label}: \"{snippet_clean}\"",
+            why_selected=(
+                f"Ranked at {viral_score}/100 combining Entertainment ({entertainment:.0f}), "
+                f"Hook ({hook_val:.0f}), Unexpectedness ({unexpectedness:.0f}), "
+                f"and Emotional Reaction ({emotional_reaction:.0f})."
+            ),
+            what_makes_interesting=(
+                f"Features {audio_signals.dominant_signal.replace('_', ' ')} audio cues"
+                f"{' paired with visual burst/action spikes' if vis.visual_surprise_score >= 55 else ''}"
+                f"{f' in {nlp_ev.detected_game}' if nlp_ev.detected_game else ''}."
+            ),
+            strongest_moment=strongest_desc,
+            viral_score=viral_score,
+            suggested_hook=hook_text,
+        )
 
         scored.append(
             RankedClipCandidate(
@@ -306,25 +462,63 @@ def select_and_rank_shorts(
                 title=nlp_ev.title,
                 category=nlp_ev.primary_category,
                 secondary_categories=nlp_ev.secondary_categories,
-                engagement_score=engagement,
+                engagement_score=viral_score,
+                viral_score=viral_score,
                 score_breakdown=ScoreBreakdown(
                     nlp_score=nlp_ev.nlp_score,
                     audio_score=round(effective_audio, 2),
-                    visual_score=visual_score,
-                    hook_score=nlp_ev.hook_score,
-                    completeness_score=round(completeness, 2),
+                    visual_score=vis.visual_score,
+                    hook_score=hook_val,
+                    completeness_score=story_completeness,
+                    entertainment_score=entertainment,
+                    unexpectedness_score=unexpectedness,
+                    emotional_reaction_score=emotional_reaction,
+                    visual_excitement_score=visual_excitement,
                 ),
                 ai_reason="; ".join(reasons).capitalize() + ".",
-                preferred_crop_x_ratio=crop_x,
-                scene_cuts=scene_cuts,
+                preferred_crop_x_ratio=vis.crop_x,
+                scene_cuts=vis.scene_cuts,
                 audio_peaks=audio_peaks,
                 embedding=nlp_ev.embedding,
+                gaming_event=gaming_event,
+                secondary_events=secondary_events,
+                detected_game=nlp_ev.detected_game,
+                hook_text=hook_text,
+                alternative_hooks=alt_hooks,
+                explanation=explanation,
+                social_content=social_content,
+                audio_signals=audio_signals,
+                facecam_box=vis.facecam_box,
+                action_center_x=vis.action_center_x,
             )
         )
 
-    # Greedy NMS with temporal non-overlap & semantic deduplication + gentle category diversity
+    scored.sort(key=lambda c: c.viral_score, reverse=True)
+    return scored
+
+
+def select_and_rank_shorts(
+    segments: list[TranscriptSegment],
+    audio_profile: AudioEnergyProfile | None,
+    visual_profile: VisualTimelineProfile | None,
+    video_duration: float,
+    target_shorts_count: int,
+    settings: Settings,
+    project_title: str = "",
+) -> tuple[list[RankedClipCandidate], int]:
+    """Generate 5-15 non-overlapping 10-20s ranked clips with viral scoring & deduplication."""
+    pool = build_and_score_all_candidates(
+        segments=segments,
+        audio_profile=audio_profile,
+        visual_profile=visual_profile,
+        video_duration=video_duration,
+        settings=settings,
+        project_title=project_title,
+    )
+    if not pool:
+        return [], 0
+
     desired = max(settings.min_shorts_count, min(settings.max_shorts_count, target_shorts_count))
-    pool = sorted(scored, key=lambda c: c.engagement_score, reverse=True)
     selected: list[RankedClipCandidate] = []
     category_counts: dict[MomentCategory, int] = {}
 
@@ -350,7 +544,7 @@ def select_and_rank_shorts(
                 continue
             cat_seen = category_counts.get(cand.category, 0)
             diversity_bonus = 3.5 if cat_seen == 0 else (-1.5 * max(0, cat_seen - 2))
-            adj = cand.engagement_score + diversity_bonus
+            adj = cand.viral_score + diversity_bonus
             if adj > best_adj:
                 best_adj = adj
                 best_idx = idx
@@ -371,5 +565,43 @@ def select_and_rank_shorts(
             if not overlap:
                 selected.append(cand)
 
-    selected.sort(key=lambda c: c.engagement_score, reverse=True)
-    return selected[: settings.max_shorts_count], len(raw_windows)
+    selected.sort(key=lambda c: c.viral_score, reverse=True)
+    return selected[: settings.max_shorts_count], len(pool)
+
+
+def pick_replacement_candidate(
+    segments: list[TranscriptSegment],
+    audio_profile: AudioEnergyProfile | None,
+    visual_profile: VisualTimelineProfile | None,
+    video_duration: float,
+    settings: Settings,
+    existing_spans: list[tuple[float, float]],
+    current_span: tuple[float, float],
+    project_title: str = "",
+) -> RankedClipCandidate | None:
+    """Pick the highest-scoring alternative window when regenerating a single clip."""
+    pool = build_and_score_all_candidates(
+        segments=segments,
+        audio_profile=audio_profile,
+        visual_profile=visual_profile,
+        video_duration=video_duration,
+        settings=settings,
+        project_title=project_title,
+    )
+    if not pool:
+        return None
+
+    other_spans = [sp for sp in existing_spans if abs(sp[0] - current_span[0]) > 0.5 or abs(sp[1] - current_span[1]) > 0.5]
+    # First try finding a window that doesn't overlap other clips AND isn't identical to current_span
+    for cand in pool:
+        same_as_current = abs(cand.start - current_span[0]) < 1.2 and abs(cand.end - current_span[1]) < 1.2
+        if same_as_current:
+            continue
+        if not any(not (cand.end <= s or cand.start >= e) for s, e in other_spans):
+            return cand
+
+    # Fallback: next highest window distinct from current_span
+    for cand in pool:
+        if abs(cand.start - current_span[0]) >= 1.5 or abs(cand.end - current_span[1]) >= 1.5:
+            return cand
+    return pool[0]

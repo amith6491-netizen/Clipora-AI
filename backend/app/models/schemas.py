@@ -13,37 +13,57 @@ MomentCategory = Literal[
     "engaging",
 ]
 
+GamingEvent = Literal[
+    "epic_kill_clutch",
+    "funny_gameplay",
+    "unexpected_accident",
+    "explosion_destruction",
+    "police_chase_escape",
+    "vehicle_crash",
+    "streamer_reaction",
+    "rage_moment",
+    "surprising_discovery",
+    "interesting_conversation",
+    "epic_sequence",
+    "unexpected_ending",
+    "general_highlight",
+]
+
 AspectRatio = Literal["9:16", "16:9", "1:1"]
 ExportQuality = Literal["720p", "1080p"]
-SubtitlePreset = Literal["bold_pop", "minimal_clean", "neon_box", "classic_cinema"]
+ExportPlatform = Literal["youtube_shorts", "instagram_reels", "tiktok", "custom"]
+CompositionMode = Literal["smart_track", "gameplay_only", "gameplay_facecam"]
+CaptionAnimation = Literal["word_highlight", "pop_bounce", "karaoke_fill", "fade_slide", "none"]
+SubtitlePreset = Literal[
+    "gaming_viral",
+    "neon_gaming",
+    "bold_yellow",
+    "minimal_clean",
+    "professional_creator",
+    "bold_pop",
+    "neon_box",
+    "classic_cinema",
+]
 SubtitlePosition = Literal["bottom", "center", "top"]
 VideoStatus = Literal["uploaded", "queued", "processing", "completed", "failed", "cancelled"]
 PipelineStepState = Literal["pending", "running", "completed", "failed", "cancelled"]
 
 
 class SubtitleStyle(BaseModel):
-    preset: SubtitlePreset = "bold_pop"
+    preset: SubtitlePreset = "gaming_viral"
+    font_family: str = Field(default="Arial", min_length=2, max_length=60)
+    animation: CaptionAnimation = "word_highlight"
     text_color: str = Field(default="#FFFFFF", pattern=r"^#[0-9A-Fa-f]{6}$")
     accent_color: str = Field(default="#A855F7", pattern=r"^#[0-9A-Fa-f]{6}$")
+    highlight_color: str = Field(default="#FACC15", pattern=r"^#[0-9A-Fa-f]{6}$")
     background_color: str = Field(default="#0B0F19", pattern=r"^#[0-9A-Fa-f]{6}$")
     background_opacity: float = Field(default=0.72, ge=0.0, le=1.0)
     outline_color: str = Field(default="#000000", pattern=r"^#[0-9A-Fa-f]{6}$")
     font_size: int = Field(default=34, ge=18, le=64)
     position: SubtitlePosition = "bottom"
     uppercase: bool = False
-
-
-class SubtitleCue(BaseModel):
-    id: str
-    start: float = Field(ge=0.0)
-    end: float = Field(gt=0.0)
-    text: str = Field(min_length=1, max_length=300)
-
-    @model_validator(mode="after")
-    def validate_bounds(self) -> "SubtitleCue":
-        if self.end <= self.start:
-            raise ValueError("Subtitle cue end time must be greater than start time")
-        return self
+    keyword_highlight: bool = True
+    auto_emojis: bool = True
 
 
 class TranscriptWord(BaseModel):
@@ -51,6 +71,20 @@ class TranscriptWord(BaseModel):
     start: float
     end: float
     probability: float = 1.0
+
+
+class SubtitleCue(BaseModel):
+    id: str
+    start: float = Field(ge=0.0)
+    end: float = Field(gt=0.0)
+    text: str = Field(min_length=1, max_length=300)
+    words: list[TranscriptWord] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_bounds(self) -> "SubtitleCue":
+        if self.end <= self.start:
+            raise ValueError("Subtitle cue end time must be greater than start time")
+        return self
 
 
 class TranscriptSegment(BaseModel):
@@ -67,6 +101,64 @@ class ScoreBreakdown(BaseModel):
     visual_score: float = Field(ge=0.0, le=100.0)
     hook_score: float = Field(ge=0.0, le=100.0)
     completeness_score: float = Field(ge=0.0, le=100.0)
+    entertainment_score: float = Field(default=0.0, ge=0.0, le=100.0)
+    unexpectedness_score: float = Field(default=0.0, ge=0.0, le=100.0)
+    emotional_reaction_score: float = Field(default=0.0, ge=0.0, le=100.0)
+    visual_excitement_score: float = Field(default=0.0, ge=0.0, le=100.0)
+
+
+class AudioSignals(BaseModel):
+    excited_reaction_score: float = Field(default=0.0, ge=0.0, le=100.0)
+    shouting_intensity: float = Field(default=0.0, ge=0.0, le=100.0)
+    laughter_score: float = Field(default=0.0, ge=0.0, le=100.0)
+    emotional_dialogue_score: float = Field(default=0.0, ge=0.0, le=100.0)
+    unexpected_sound_score: float = Field(default=0.0, ge=0.0, le=100.0)
+    conversation_score: float = Field(default=0.0, ge=0.0, le=100.0)
+    silence_ratio: float = Field(default=0.0, ge=0.0, le=1.0)
+    dominant_signal: str = "dialogue"
+
+
+class FacecamBox(BaseModel):
+    detected: bool = False
+    corner: Literal["top_left", "top_right", "bottom_left", "bottom_right", "none"] = "none"
+    x: float = Field(default=0.0, ge=0.0, le=1.0)
+    y: float = Field(default=0.0, ge=0.0, le=1.0)
+    width: float = Field(default=0.25, ge=0.0, le=1.0)
+    height: float = Field(default=0.25, ge=0.0, le=1.0)
+
+
+class SocialMediaContent(BaseModel):
+    youtube_titles: list[str] = Field(default_factory=list)
+    youtube_description: str = ""
+    instagram_caption: str = ""
+    hashtags: list[str] = Field(default_factory=list)
+    engagement_question: str = ""
+    suggested_category: str = "Entertainment"
+
+
+class ClipExplanation(BaseModel):
+    what_happens: str = ""
+    why_selected: str = ""
+    what_makes_interesting: str = ""
+    strongest_moment: str = ""
+    viral_score: float = 0.0
+    suggested_hook: str = ""
+
+
+class ClipVersion(BaseModel):
+    version_id: str
+    label: str
+    created_at: datetime
+    trim_start: float
+    trim_end: float
+    aspect_ratio: AspectRatio = "9:16"
+    composition_mode: CompositionMode = "smart_track"
+    hook_text: str = ""
+    hook_enabled: bool = True
+    captions_enabled: bool = True
+    subtitle_style: SubtitleStyle = Field(default_factory=SubtitleStyle)
+    subtitles: list[SubtitleCue] = Field(default_factory=list)
+    viral_score: float = 0.0
 
 
 class PipelineStep(BaseModel):
@@ -95,9 +187,18 @@ class ClipOut(BaseModel):
     title: str
     category: MomentCategory
     secondary_categories: list[MomentCategory] = Field(default_factory=list)
+    gaming_event: GamingEvent = "general_highlight"
+    secondary_events: list[GamingEvent] = Field(default_factory=list)
+    detected_game: str | None = None
     engagement_score: float = Field(ge=0.0, le=100.0)
+    viral_score: float = Field(default=0.0, ge=0.0, le=100.0)
     score_breakdown: ScoreBreakdown
     ai_reason: str
+    explanation: ClipExplanation = Field(default_factory=ClipExplanation)
+    hook_text: str = ""
+    alternative_hooks: list[str] = Field(default_factory=list)
+    hook_enabled: bool = True
+    hook_duration_seconds: float = 3.0
     transcript_text: str
     original_start: float
     original_end: float
@@ -105,6 +206,12 @@ class ClipOut(BaseModel):
     trim_end: float
     duration: float
     aspect_ratio: AspectRatio = "9:16"
+    composition_mode: CompositionMode = "smart_track"
+    facecam_box: FacecamBox = Field(default_factory=FacecamBox)
+    export_platform: ExportPlatform = "youtube_shorts"
+    audio_signals: AudioSignals = Field(default_factory=AudioSignals)
+    social_content: SocialMediaContent = Field(default_factory=SocialMediaContent)
+    versions: list[ClipVersion] = Field(default_factory=list)
     captions_enabled: bool = True
     subtitle_style: SubtitleStyle = Field(default_factory=SubtitleStyle)
     subtitles: list[SubtitleCue] = Field(default_factory=list)
@@ -120,19 +227,31 @@ class ClipUpdateIn(BaseModel):
     trim_start: float | None = Field(default=None, ge=0.0)
     trim_end: float | None = Field(default=None, gt=0.0)
     aspect_ratio: AspectRatio | None = None
+    composition_mode: CompositionMode | None = None
+    export_platform: ExportPlatform | None = None
+    hook_text: str | None = Field(default=None, max_length=120)
+    hook_enabled: bool | None = None
+    hook_duration_seconds: float | None = Field(default=None, ge=1.0, le=6.0)
     captions_enabled: bool | None = None
     subtitle_style: SubtitleStyle | None = None
     subtitles: list[SubtitleCue] | None = None
+    save_version: bool = False
+    version_label: str | None = Field(default=None, max_length=60)
 
 
 class RenderRequestIn(BaseModel):
     quality: ExportQuality = "1080p"
     aspect_ratio: AspectRatio | None = None
+    export_platform: ExportPlatform | None = None
+    composition_mode: CompositionMode | None = None
+    captions_enabled: bool | None = None
+    hook_enabled: bool | None = None
     force: bool = False
 
 
 class BatchExportIn(BaseModel):
     quality: ExportQuality = "1080p"
+    export_platform: ExportPlatform | None = None
     clip_ids: list[str] | None = None
 
 
@@ -157,6 +276,8 @@ class AnalysisSummary(BaseModel):
     peak_audio_moments: int = 0
     candidate_windows_evaluated: int = 0
     shorts_generated: int = 0
+    detected_game: str | None = None
+    top_gaming_event: GamingEvent | None = None
 
 
 class VideoProjectOut(BaseModel):
@@ -173,6 +294,8 @@ class VideoProjectOut(BaseModel):
     source_type: Literal["upload", "youtube", "instagram"] = "upload"
     youtube_url: str | None = None
     instagram_url: str | None = None
+    is_livestream_replay: bool = False
+    detected_game: str | None = None
     status: VideoStatus
     progress: float = Field(default=0.0, ge=0.0, le=100.0)
     current_stage: str = "uploaded"
@@ -202,6 +325,10 @@ class YouTubePreviewOut(BaseModel):
     thumbnail_url: str | None = None
     valid_duration: bool
     validation_message: str | None = None
+    is_livestream_replay: bool = False
+    source_platform: str = "youtube"
+    resolution_label: str | None = None
+    view_count: int | None = None
 
 
 class YouTubeImportIn(BaseModel):
@@ -273,3 +400,4 @@ class SystemHealthOut(BaseModel):
     yt_dlp_available: bool = False
     min_video_duration_seconds: float
     max_video_duration_seconds: float
+    max_youtube_duration_seconds: float = 10800.0

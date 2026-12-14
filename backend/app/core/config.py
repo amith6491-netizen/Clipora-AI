@@ -22,9 +22,10 @@ class Settings(BaseSettings):
     storage_dir: Path = Path("./storage")
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
-    # Upload duration bounds (up to 20 minutes)
+    # Upload duration bounds (up to 20 minutes) & YouTube/Stream import limit (up to 3 hours)
     min_video_duration_seconds: float = 10.0
     max_video_duration_seconds: float = 1200.0
+    max_youtube_duration_seconds: float = 10800.0
     max_upload_size_mb: int = 2048
 
     # Authentication (JWT)
