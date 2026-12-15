@@ -106,6 +106,9 @@ export interface UploadVideoOptions {
   file: File;
   title?: string;
   targetShortsCount?: number;
+  minClipDurationSec?: number;
+  maxClipDurationSec?: number;
+  translateToEnglish?: boolean;
   defaultAspectRatio?: AspectRatio;
   defaultQuality?: ExportQuality;
   autoProcess?: boolean;
@@ -120,6 +123,9 @@ export function uploadVideoWithProgress(opts: UploadVideoOptions): Promise<Video
     form.append("file", opts.file);
     if (opts.title?.trim()) form.append("title", opts.title.trim());
     form.append("target_shorts_count", String(opts.targetShortsCount ?? 10));
+    form.append("min_clip_duration_seconds", String(opts.minClipDurationSec ?? 10));
+    form.append("max_clip_duration_seconds", String(opts.maxClipDurationSec ?? 20));
+    form.append("translate_to_english", String(opts.translateToEnglish ?? true));
     form.append("default_aspect_ratio", opts.defaultAspectRatio ?? "9:16");
     form.append("default_quality", opts.defaultQuality ?? "1080p");
     form.append("auto_process", String(opts.autoProcess ?? true));
@@ -185,6 +191,9 @@ export interface YouTubeImportOptions {
   url: string;
   title?: string;
   targetShortsCount?: number;
+  minClipDurationSec?: number;
+  maxClipDurationSec?: number;
+  translateToEnglish?: boolean;
   defaultAspectRatio?: AspectRatio;
   defaultQuality?: ExportQuality;
   autoProcess?: boolean;
@@ -221,6 +230,9 @@ export const api = {
         url: opts.url,
         title: opts.title?.trim() || undefined,
         target_shorts_count: opts.targetShortsCount ?? 10,
+        min_clip_duration_seconds: opts.minClipDurationSec ?? 10,
+        max_clip_duration_seconds: opts.maxClipDurationSec ?? 20,
+        translate_to_english: opts.translateToEnglish ?? true,
         default_aspect_ratio: opts.defaultAspectRatio ?? "9:16",
         default_quality: opts.defaultQuality ?? "1080p",
         auto_process: opts.autoProcess ?? true,

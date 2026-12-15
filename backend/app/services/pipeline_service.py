@@ -319,6 +319,9 @@ async def _run_pipeline(
         default_ar: AspectRatio = video_doc.get("default_aspect_ratio", "9:16")
         default_quality: ExportQuality = video_doc.get("default_quality", "720p")
         target_shorts = int(video_doc.get("target_shorts_count", 10))
+        min_clip_dur = float(video_doc.get("min_clip_duration_seconds", settings.min_clip_duration_seconds))
+        max_clip_dur = float(video_doc.get("max_clip_duration_seconds", settings.max_clip_duration_seconds))
+        translate_to_en = bool(video_doc.get("translate_to_english", settings.translate_to_english))
 
         # 1. Extract Audio
         raise_if_cancelled(cancel_event)
@@ -343,6 +346,7 @@ async def _run_pipeline(
                 settings,
                 make_thread_callback("transcribe"),
                 cancel_event,
+                translate_to_en,
             )
         else:
             segments, detected_lang = [], "en"
@@ -403,9 +407,13 @@ async def _run_pipeline(
             target_shorts,
             settings,
             video_doc.get("title", ""),
+            min_clip_dur,
+            max_clip_dur,
         )
         if not ranked_clips:
-            raise RuntimeError("Unable to identify valid 10–20 second clips from this video.")
+            raise RuntimeError(
+                f"Unable to identify valid {min_clip_dur:.0f}–{max_clip_dur:.0f} second clips from this video."
+            )
 
         await sync_progress(
             "nlp_ranking",
@@ -427,6 +435,7 @@ async def _run_pipeline(
             video_id,
             {
                 "language": detected_lang,
+                "translated_to_english": translate_to_en,
                 "detected_game": detected_game,
                 "facecam_box": facecam_dump,
                 "segments": [s.model_dump() for s in segments],

@@ -28,7 +28,11 @@ from app.services.nlp_service import (
 from app.services.ranking_service import RankedClipCandidate, select_and_rank_shorts
 from app.services.render_service import build_crop_scale_filter, generate_ass_subtitle_file
 from app.services.scene_service import VisualTimelineProfile
-from app.services.transcription_service import build_subtitle_cues_from_segments
+from app.services.transcription_service import (
+    build_subtitle_cues_from_segments,
+    contains_non_latin_script,
+    transcribe_audio_with_whisper,
+)
 from app.services.youtube_service import _classify_source_access_error, validate_stream_source_url
 
 
@@ -579,3 +583,72 @@ def test_viral_clip_management_and_export_endpoints(tmp_path: Path, monkeypatch)
         assert call_args[10] == "gameplay_facecam"
         assert call_args[11] is False
         assert call_args[12] is True
+
+        # Verify 55s clip trim is accepted when configured for up to 60s shorts
+        long_trim = client.patch(
+            "/api/clips/clip1",
+            json={"trim_start": 10.0, "trim_end": 65.0},
+        )
+        assert long_trim.status_code == 200
+        assert long_trim.json()["duration"] == 55.0
+
+
+def test_custom_clip_duration_and_english_translation(tmp_path: Path, monkeypatch):
+    assert contains_non_latin_script("یہ بہت زبردست ہے") is True
+    assert contains_non_latin_script("यह बहुत बढ़िया है") is True
+    assert contains_non_latin_script("Bro did not expect this clutch!") is False
+
+    import app.services.transcription_service as ts_mod
+
+    captured_kwargs: dict = {}
+
+    class _FakeModel:
+        model = SimpleNamespace(is_multilingual=True)
+
+        def transcribe(self, _audio, **kwargs):
+            captured_kwargs.update(kwargs)
+            seg = SimpleNamespace(
+                start=0.0,
+                end=3.2,
+                text="This moment was completely unexpected!",
+                words=[SimpleNamespace(word="This", start=0.1, end=0.4, probability=0.98)],
+            )
+            info = SimpleNamespace(language="ur", duration=12.0)
+            return iter([seg]), info
+
+    monkeypatch.setattr(ts_mod, "get_whisper_model", lambda _s: _FakeModel())
+
+    dummy_mp3 = tmp_path / "sample.mp3"
+    dummy_mp3.write_bytes(b"fake")
+    segs, out_lang = transcribe_audio_with_whisper(
+        dummy_mp3,
+        total_duration=12.0,
+        settings=Settings(storage_root=tmp_path / "s"),
+        translate_to_english=True,
+    )
+    assert captured_kwargs.get("task") == "translate"
+    assert captured_kwargs.get("multilingual") is True
+    assert out_lang == "en"
+    assert segs[0].text == "This moment was completely unexpected!"
+
+    # Verify custom 25-45s short duration setting is honored by ranking
+    long_segs = [
+        TranscriptSegment(id=0, start=0.0, end=12.0, text="Here comes a huge squad wipe clutch!"),
+        TranscriptSegment(id=1, start=12.2, end=27.5, text="Nobody saw that grenade coming right at the gate!"),
+        TranscriptSegment(id=2, start=28.0, end=41.0, text="That whole escape sequence blew everybody away!"),
+        TranscriptSegment(id=3, start=50.0, end=66.0, text="Another crazy stunt chase down the highway!"),
+        TranscriptSegment(id=4, start=66.5, end=84.0, text="Wait how did he survive jumping that bridge?!"),
+    ]
+    ranked, _ = select_and_rank_shorts(
+        segments=long_segs,
+        audio_profile=None,
+        visual_profile=None,
+        video_duration=90.0,
+        target_shorts_count=2,
+        settings=Settings(storage_root=tmp_path / "r", min_shorts_count=2, max_shorts_count=5),
+        project_title="GTA V Stream",
+        min_clip_duration=25.0,
+        max_clip_duration=45.0,
+    )
+    assert len(ranked) >= 1
+    assert 24.8 <= ranked[0].duration <= 45.2

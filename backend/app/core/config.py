@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     whisper_device: str = "auto"
     whisper_compute_type: str = "auto"
     nlp_embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    translate_to_english: bool = True
 
     # Shorts generation configuration
     min_shorts_count: int = 5

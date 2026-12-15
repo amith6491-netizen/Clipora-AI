@@ -66,6 +66,14 @@ async def preview_youtube_video(payload: YouTubePreviewIn, request: Request) -> 
     )
 
 
+def _normalize_clip_duration_bounds(min_sec: float, max_sec: float) -> tuple[float, float]:
+    lo = round(max(5.0, min(60.0, float(min_sec))), 1)
+    hi = round(max(5.0, min(60.0, float(max_sec))), 1)
+    if hi < lo:
+        hi = min(60.0, max(lo, lo + 5.0))
+    return lo, hi
+
+
 @router.post("/youtube", response_model=VideoProjectOut, status_code=status.HTTP_201_CREATED)
 async def import_youtube_video(
     payload: YouTubeImportIn,
@@ -90,6 +98,10 @@ async def import_youtube_video(
         settings.min_shorts_count,
         min(settings.max_shorts_count, payload.target_shorts_count),
     )
+    min_clip, max_clip = _normalize_clip_duration_bounds(
+        payload.min_clip_duration_seconds,
+        payload.max_clip_duration_seconds,
+    )
     now = utc_now()
 
     doc = {
@@ -112,6 +124,9 @@ async def import_youtube_video(
         "current_stage": "youtube_download" if payload.auto_process else "uploaded",
         "error_message": None,
         "target_shorts_count": clamped_shorts,
+        "min_clip_duration_seconds": min_clip,
+        "max_clip_duration_seconds": max_clip,
+        "translate_to_english": payload.translate_to_english,
         "default_aspect_ratio": payload.default_aspect_ratio,
         "default_quality": payload.default_quality,
         "pipeline_steps": initial_pipeline_steps(include_youtube=True),
@@ -134,6 +149,9 @@ async def upload_video(
     file: UploadFile = File(...),
     title: str | None = Form(default=None),
     target_shorts_count: int = Form(default=10),
+    min_clip_duration_seconds: float = Form(default=10.0),
+    max_clip_duration_seconds: float = Form(default=20.0),
+    translate_to_english: bool = Form(default=True),
     default_aspect_ratio: AspectRatio = Form(default="9:16"),
     default_quality: ExportQuality = Form(default="1080p"),
     auto_process: bool = Form(default=True),
@@ -145,6 +163,10 @@ async def upload_video(
     clamped_shorts = max(
         settings.min_shorts_count,
         min(settings.max_shorts_count, target_shorts_count),
+    )
+    min_clip, max_clip = _normalize_clip_duration_bounds(
+        min_clip_duration_seconds,
+        max_clip_duration_seconds,
     )
 
     video_id, _, ext, metadata = await save_and_validate_upload(file, settings)
@@ -170,6 +192,9 @@ async def upload_video(
         "current_stage": "queued" if auto_process else "uploaded",
         "error_message": None,
         "target_shorts_count": clamped_shorts,
+        "min_clip_duration_seconds": min_clip,
+        "max_clip_duration_seconds": max_clip,
+        "translate_to_english": translate_to_english,
         "default_aspect_ratio": default_aspect_ratio,
         "default_quality": default_quality,
         "pipeline_steps": initial_pipeline_steps(include_youtube=False),

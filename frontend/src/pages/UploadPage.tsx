@@ -38,8 +38,18 @@ export function UploadPage() {
   // Shared AI configuration
   const [title, setTitle] = useState("");
   const [targetShortsCount, setTargetShortsCount] = useState(10);
+  const [minClipSec, setMinClipSec] = useState(10);
+  const [maxClipSec, setMaxClipSec] = useState(20);
+  const [translateToEnglish, setTranslateToEnglish] = useState(true);
   const [defaultAspectRatio, setDefaultAspectRatio] = useState<AspectRatio>("9:16");
   const [defaultQuality, setDefaultQuality] = useState<ExportQuality>("1080p");
+
+  const clipDurationPresets: { label: string; min: number; max: number; hint: string }[] = [
+    { label: "10–20s", min: 10, max: 20, hint: "Fast Viral" },
+    { label: "15–30s", min: 15, max: 30, hint: "Standard" },
+    { label: "20–45s", min: 20, max: 45, hint: "Storytelling" },
+    { label: "30–60s", min: 30, max: 60, hint: "Extended" },
+  ];
 
   const [submitting, setSubmitting] = useState(false);
   const [progressPercent, setProgressPercent] = useState(0);
@@ -133,6 +143,9 @@ export function UploadPage() {
           file: selectedFile,
           title,
           targetShortsCount,
+          minClipDurationSec: minClipSec,
+          maxClipDurationSec: maxClipSec,
+          translateToEnglish,
           defaultAspectRatio,
           defaultQuality,
           autoProcess: true,
@@ -177,6 +190,9 @@ export function UploadPage() {
         url: youtubeUrl.trim(),
         title,
         targetShortsCount,
+        minClipDurationSec: minClipSec,
+        maxClipDurationSec: maxClipSec,
+        translateToEnglish,
         defaultAspectRatio,
         defaultQuality,
         autoProcess: true,
@@ -407,9 +423,102 @@ export function UploadPage() {
             />
             <div className="flex justify-between text-[11px] text-slate-500">
               <span>5 min</span>
-              <span>10–20s each</span>
+              <span>{minClipSec}–{maxClipSec}s each</span>
               <span>15 max</span>
             </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <label className="font-medium text-slate-300">Short Clip Duration</label>
+              <span className="font-mono font-semibold text-cyan-300">
+                {minClipSec}s – {maxClipSec}s
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {clipDurationPresets.map((preset) => {
+                const active = minClipSec === preset.min && maxClipSec === preset.max;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => {
+                      setMinClipSec(preset.min);
+                      setMaxClipSec(preset.max);
+                    }}
+                    className={`rounded-xl border px-2.5 py-1.5 text-left transition-colors ${
+                      active
+                        ? "border-cyan-500 bg-cyan-500/20 text-white"
+                        : "border-white/10 bg-[#121829] text-slate-300 hover:border-white/25"
+                    }`}
+                  >
+                    <div className="text-xs font-bold">{preset.label}</div>
+                    <div className="text-[10px] text-slate-400">{preset.hint}</div>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <div className="space-y-1">
+                <div className="flex justify-between text-[11px] text-slate-400">
+                  <span>Min Length</span>
+                  <span className="font-mono text-white">{minClipSec}s</span>
+                </div>
+                <input
+                  type="range"
+                  min={5}
+                  max={55}
+                  step={5}
+                  disabled={submitting}
+                  value={minClipSec}
+                  onChange={(e) => {
+                    const nextMin = Number(e.target.value);
+                    setMinClipSec(nextMin);
+                    if (maxClipSec < nextMin) setMaxClipSec(Math.min(60, nextMin + 5));
+                  }}
+                  className="w-full"
+                />
+              </div>
+              <div className="space-y-1">
+                <div className="flex justify-between text-[11px] text-slate-400">
+                  <span>Max Length</span>
+                  <span className="font-mono text-white">{maxClipSec}s</span>
+                </div>
+                <input
+                  type="range"
+                  min={10}
+                  max={60}
+                  step={5}
+                  disabled={submitting}
+                  value={maxClipSec}
+                  onChange={(e) => {
+                    const nextMax = Number(e.target.value);
+                    setMaxClipSec(nextMax);
+                    if (minClipSec > nextMax) setMinClipSec(Math.max(5, nextMax - 5));
+                  }}
+                  className="w-full"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1.5 rounded-xl border border-white/10 bg-[#121829] p-3">
+            <label className="flex cursor-pointer items-start justify-between gap-2 text-xs">
+              <div>
+                <div className="font-medium text-white">English Subtitles (Auto-Translate)</div>
+                <div className="mt-0.5 text-[11px] text-slate-400">
+                  Translates Hindi, Urdu, and any non-English spoken audio into English subtitles.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                disabled={submitting}
+                checked={translateToEnglish}
+                onChange={(e) => setTranslateToEnglish(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 rounded accent-violet-500"
+              />
+            </label>
           </div>
 
           <div className="space-y-1.5">

@@ -301,6 +301,9 @@ class VideoProjectOut(BaseModel):
     current_stage: str = "uploaded"
     error_message: str | None = None
     target_shorts_count: int = 10
+    min_clip_duration_seconds: float = 10.0
+    max_clip_duration_seconds: float = 20.0
+    translate_to_english: bool = True
     default_aspect_ratio: AspectRatio = "9:16"
     default_quality: ExportQuality = "1080p"
     pipeline_steps: list[PipelineStep] = Field(default_factory=list)
@@ -335,6 +338,9 @@ class YouTubeImportIn(BaseModel):
     url: str = Field(min_length=8, max_length=500)
     title: str | None = Field(default=None, max_length=120)
     target_shorts_count: int = Field(default=10, ge=5, le=15)
+    min_clip_duration_seconds: float = Field(default=10.0, ge=5.0, le=60.0)
+    max_clip_duration_seconds: float = Field(default=20.0, ge=5.0, le=60.0)
+    translate_to_english: bool = True
     default_aspect_ratio: AspectRatio = "9:16"
     default_quality: ExportQuality = "1080p"
     auto_process: bool = True

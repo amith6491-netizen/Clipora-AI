@@ -32,6 +32,7 @@ from app.services.render_service import (
 from app.services.storage_service import generate_thumbnail, get_source_video_path
 from app.services.transcription_service import (
     build_subtitle_cues_from_segments,
+    contains_non_latin_script,
     transcribe_audio_with_whisper,
 )
 
@@ -125,8 +126,9 @@ async def update_clip(clip_id: str, payload: ClipUpdateIn, request: Request) -> 
         )
 
     is_full_video = video.get("source_type") == "instagram"
+    configured_max = float(video.get("max_clip_duration_seconds") or 60.0)
     min_dur = min(1.0, video_duration) if is_full_video else 3.0
-    max_dur = max(45.0, video_duration) if is_full_video else 45.0
+    max_dur = max(65.0, configured_max + 5.0, video_duration if is_full_video else 65.0)
     new_dur = round(new_end - new_start, 3)
     if new_dur < min_dur or new_dur > max_dur:
         raise HTTPException(
@@ -182,8 +184,15 @@ def _transcribe_video_on_demand(
     if not source_path.exists():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source video file missing.")
     wav_path = settings.audio_dir / f"{video['_id']}.wav"
-    extract_wav_audio(source_path, wav_path, settings)
-    segments, language = transcribe_audio_with_whisper(wav_path, float(video["duration"]), settings)
+    if not wav_path.exists():
+        extract_wav_audio(source_path, wav_path, settings)
+    translate_to_en = bool(video.get("translate_to_english", settings.translate_to_english))
+    segments, language = transcribe_audio_with_whisper(
+        wav_path,
+        float(video["duration"]),
+        settings,
+        translate_to_english=translate_to_en,
+    )
     return [s.model_dump() for s in segments], language
 
 
@@ -195,10 +204,20 @@ async def regenerate_auto_captions(clip_id: str, request: Request) -> ClipOut:
     if not doc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Clip not found.")
 
+    video = await db.get_video(doc["video_id"])
     artifacts = await db.get_analysis_artifacts(doc["video_id"])
     raw_segments = artifacts.get("segments") if artifacts else None
-    if not raw_segments:
-        video = await db.get_video(doc["video_id"])
+    should_translate = bool((video or {}).get("translate_to_english", settings.translate_to_english))
+    stale_non_english = bool(
+        should_translate
+        and raw_segments
+        and not (artifacts or {}).get("translated_to_english", False)
+        and (
+            (artifacts or {}).get("language", "en") not in ("en", "")
+            or any(contains_non_latin_script(str(s.get("text", ""))) for s in raw_segments)
+        )
+    )
+    if not raw_segments or stale_non_english:
         if not video:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Parent video project not found.")
         if not video.get("has_audio", True):
@@ -209,7 +228,12 @@ async def regenerate_auto_captions(clip_id: str, request: Request) -> ClipOut:
         raw_segments, language = await asyncio.to_thread(_transcribe_video_on_demand, video, settings)
         await db.save_analysis_artifacts(
             doc["video_id"],
-            {"language": language, "segments": raw_segments, "scenes": []},
+            {
+                "language": language,
+                "translated_to_english": should_translate,
+                "segments": raw_segments,
+                "scenes": (artifacts or {}).get("scenes", []),
+            },
         )
         if not raw_segments:
             raise HTTPException(
@@ -331,6 +355,8 @@ def _compute_replacement_candidate_sync(
         existing_spans=existing_spans,
         current_span=current_span,
         project_title=video.get("title", ""),
+        min_clip_duration=video.get("min_clip_duration_seconds"),
+        max_clip_duration=video.get("max_clip_duration_seconds"),
     )
     return cand, segments, source_path
 

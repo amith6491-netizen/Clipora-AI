@@ -1,5 +1,6 @@
 from math import gcd
 from pathlib import Path
+import re
 import threading
 from threading import Lock
 from typing import Callable
@@ -79,14 +80,23 @@ def _load_wav_as_whisper_array(wav_path: Path, target_sr: int = 16000) -> np.nda
     return np.ascontiguousarray(audio, dtype=np.float32)
 
 
+_NON_LATIN_SCRIPT_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u0900-\u0DFF\uFB50-\uFDFF\uFE70-\uFEFF]")
+
+
+def contains_non_latin_script(text: str) -> bool:
+    """Return True when text contains Arabic/Urdu or Devanagari/Indic characters."""
+    return bool(text and _NON_LATIN_SCRIPT_RE.search(text))
+
+
 def transcribe_audio_with_whisper(
     audio_path: Path,
     total_duration: float,
     settings: Settings,
     progress_callback: Callable[[float, str], None] | None = None,
     cancel_event: threading.Event | None = None,
+    translate_to_english: bool | None = None,
 ) -> tuple[list[TranscriptSegment], str]:
-    """Transcribe audio with Faster-Whisper including word-level timestamps."""
+    """Transcribe (and optionally translate non-English speech to English) via Faster-Whisper."""
     raise_if_cancelled(cancel_event)
     model = get_whisper_model(settings)
     audio_input: np.ndarray | str = (
@@ -94,15 +104,32 @@ def transcribe_audio_with_whisper(
         if audio_path.suffix.lower() == ".wav"
         else str(audio_path)
     )
-    segments_iter, info = model.transcribe(
-        audio_input,
-        word_timestamps=True,
-        vad_filter=True,
-        vad_parameters={"min_silence_duration_ms": 350},
-        beam_size=5,
+    use_translate = bool(
+        settings.translate_to_english if translate_to_english is None else translate_to_english
     )
+    is_multilingual = bool(getattr(getattr(model, "model", None), "is_multilingual", True))
 
-    language = getattr(info, "language", "en") or "en"
+    transcribe_kwargs: dict[str, object] = {
+        "word_timestamps": True,
+        "vad_filter": True,
+        "vad_parameters": {"min_silence_duration_ms": 350},
+        "beam_size": 5,
+    }
+    if use_translate and is_multilingual:
+        transcribe_kwargs["task"] = "translate"
+        transcribe_kwargs["multilingual"] = True
+        transcribe_kwargs["language_detection_segments"] = 3
+
+    try:
+        segments_iter, info = model.transcribe(audio_input, **transcribe_kwargs)
+    except ValueError:
+        # Fallback if VAD removed all frames on very low-level audio
+        transcribe_kwargs["vad_filter"] = False
+        transcribe_kwargs.pop("vad_parameters", None)
+        segments_iter, info = model.transcribe(audio_input, **transcribe_kwargs)
+
+    detected_lang = getattr(info, "language", "en") or "en"
+    output_lang = "en" if (use_translate and is_multilingual) else detected_lang
     duration_basis = max(float(getattr(info, "duration", 0.0) or total_duration), 1.0)
     results: list[TranscriptSegment] = []
 
@@ -146,9 +173,15 @@ def transcribe_audio_with_whisper(
             progress_callback(pct, f"Transcribed {len(results)} segments ({seg_end:.1f}s / {duration_basis:.1f}s)")
 
     if progress_callback is not None:
-        progress_callback(100.0, f"Completed transcription: {len(results)} segments ({language})")
+        if use_translate and is_multilingual and detected_lang != "en":
+            progress_callback(
+                100.0,
+                f"Translated {len(results)} segments to English (source speech: {detected_lang})",
+            )
+        else:
+            progress_callback(100.0, f"Completed transcription: {len(results)} segments ({output_lang})")
 
-    return results, language
+    return results, output_lang
 
 
 _EVENT_EMOJI_MAP: dict[str, str] = {

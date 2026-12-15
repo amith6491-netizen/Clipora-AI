@@ -180,12 +180,12 @@ def _build_candidate_windows(
                     break
 
                 # Pad cleanly around speech while keeping within [min_clip, max_clip]
+                max_pad = max(3.5, min_clip * 0.25)
                 if raw_dur < min_clip:
                     needed = min_clip - raw_dur
-                    # Only pad short speech phrases up to 3.5s total padding so we don't capture huge silence
-                    if needed > 3.5 and j + 1 < n:
+                    if needed > max_pad and j + 1 < n:
                         continue
-                    if needed <= 3.5:
+                    if needed <= max_pad:
                         left_pad = min(raw_start, needed * 0.35 + 0.2)
                         right_pad = min(video_duration - raw_end, needed - left_pad + 0.25)
                         start_t = max(0.0, raw_start - left_pad)
@@ -244,7 +244,10 @@ def _build_candidate_windows(
 
         uncovered_ratio = sum(1 for c in covered_bins if not c) / len(covered_bins)
         if len(candidates) < 12 or uncovered_ratio > 0.25:
-            win_lengths = (min_clip, min(max_clip, max(min_clip + 2.0, 14.0)))
+            win_lengths = (
+                min_clip,
+                min(max_clip, max(min_clip + 2.0, round((min_clip + max_clip) * 0.5, 1))),
+            )
             step = max(max(4.0, min_clip * 0.5), video_duration / 360.0)
             t = 0.0
             while t + min_clip <= video_duration + 0.01:
@@ -291,10 +294,17 @@ def build_and_score_all_candidates(
     video_duration: float,
     settings: Settings,
     project_title: str = "",
+    min_clip_duration: float | None = None,
+    max_clip_duration: float | None = None,
 ) -> list[RankedClipCandidate]:
     """Evaluate and score all candidate windows using the 6-part viral formula + multimodal intelligence."""
-    min_clip = settings.min_clip_duration_seconds
-    max_clip = settings.max_clip_duration_seconds
+    min_clip = float(min_clip_duration) if min_clip_duration is not None else settings.min_clip_duration_seconds
+    max_clip = float(max_clip_duration) if max_clip_duration is not None else settings.max_clip_duration_seconds
+    if max_clip < min_clip:
+        max_clip = min_clip
+    if video_duration < min_clip:
+        min_clip = max(4.0, min(min_clip, round(video_duration * 0.65, 1)))
+        max_clip = max(min_clip, min(max_clip, round(video_duration, 1)))
 
     raw_windows = _build_candidate_windows(
         segments=segments,
@@ -505,8 +515,10 @@ def select_and_rank_shorts(
     target_shorts_count: int,
     settings: Settings,
     project_title: str = "",
+    min_clip_duration: float | None = None,
+    max_clip_duration: float | None = None,
 ) -> tuple[list[RankedClipCandidate], int]:
-    """Generate 5-15 non-overlapping 10-20s ranked clips with viral scoring & deduplication."""
+    """Generate 5-15 non-overlapping ranked clips with user-configured duration bounds & viral scoring."""
     pool = build_and_score_all_candidates(
         segments=segments,
         audio_profile=audio_profile,
@@ -514,6 +526,8 @@ def select_and_rank_shorts(
         video_duration=video_duration,
         settings=settings,
         project_title=project_title,
+        min_clip_duration=min_clip_duration,
+        max_clip_duration=max_clip_duration,
     )
     if not pool:
         return [], 0
@@ -578,6 +592,8 @@ def pick_replacement_candidate(
     existing_spans: list[tuple[float, float]],
     current_span: tuple[float, float],
     project_title: str = "",
+    min_clip_duration: float | None = None,
+    max_clip_duration: float | None = None,
 ) -> RankedClipCandidate | None:
     """Pick the highest-scoring alternative window when regenerating a single clip."""
     pool = build_and_score_all_candidates(
@@ -587,6 +603,8 @@ def pick_replacement_candidate(
         video_duration=video_duration,
         settings=settings,
         project_title=project_title,
+        min_clip_duration=min_clip_duration,
+        max_clip_duration=max_clip_duration,
     )
     if not pool:
         return None

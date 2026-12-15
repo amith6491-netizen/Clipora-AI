@@ -249,6 +249,9 @@ export interface VideoProject {
   current_stage: string;
   error_message: string | null;
   target_shorts_count: number;
+  min_clip_duration_seconds?: number;
+  max_clip_duration_seconds?: number;
+  translate_to_english?: boolean;
   default_aspect_ratio: AspectRatio;
   default_quality: ExportQuality;
   pipeline_steps: PipelineStep[];
