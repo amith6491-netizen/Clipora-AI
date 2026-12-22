@@ -217,5 +217,9 @@ class DatabaseManager:
     async def get_youtube_download(self, item_id: str) -> dict[str, Any] | None:
         return await self.youtube_downloads.find_one({"_id": item_id})
 
+    async def update_youtube_download(self, item_id: str, fields: dict[str, Any]) -> dict[str, Any] | None:
+        await self.youtube_downloads.update_one({"_id": item_id}, {"$set": fields})
+        return await self.get_youtube_download(item_id)
+
     async def delete_youtube_download(self, item_id: str) -> None:
         await self.youtube_downloads.delete_one({"_id": item_id})

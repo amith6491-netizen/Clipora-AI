@@ -11,6 +11,8 @@ from fastapi import HTTPException, status
 from app.core.cancellation import raise_if_cancelled
 from app.core.config import Settings
 from app.core.media_tools import VideoMetadata, probe_video, resolve_media_binaries, run_ffmpeg_command
+from app.models.schemas import YouTubeShortSuggestions
+from app.services.nlp_service import detect_game_title, generate_clip_hooks, generate_social_content
 from app.services.render_service import make_safe_filename
 from app.services.storage_service import format_duration_hms, generate_thumbnail, get_poster_path
 
@@ -61,6 +63,54 @@ class YouTubeDirectDownloadResult:
     file_name: str
     thumbnail_path: Path
     metadata: VideoMetadata
+    suggestions: YouTubeShortSuggestions
+
+
+def build_youtube_short_suggestions(
+    title: str,
+    channel: str,
+    transcript_text: str = "",
+    raw_tags: list[str] | None = None,
+) -> YouTubeShortSuggestions:
+    """Generate editable captions, descriptions, tags, and hashtags from Short metadata & transcript."""
+    context_text = transcript_text.strip() or f"{title} by {channel}"
+    detected_game = detect_game_title(context_text, title)
+    terms = [w for w in re.findall(r"[A-Za-z0-9]{3,}", f"{title} {context_text}") if w.lower() not in {"shorts", "video", "youtube"}]
+    seen_terms: list[str] = []
+    for t in terms:
+        if t.lower() not in {s.lower() for s in seen_terms}:
+            seen_terms.append(t)
+
+    primary_hook, alt_hooks = generate_clip_hooks(
+        text=context_text,
+        title=title,
+        gaming_event="general_highlight",
+        detected_game=detected_game,
+        top_terms=seen_terms[:6],
+    )
+    social = generate_social_content(
+        title=title,
+        text=context_text,
+        hook_text=primary_hook,
+        gaming_event="general_highlight",
+        detected_game=detected_game,
+        category="engaging",
+        top_terms=seen_terms[:6],
+    )
+    tag_list: list[str] = []
+    for candidate in [*(raw_tags or []), *seen_terms[:8], detected_game or "", "YouTube Shorts", "Viral Shorts"]:
+        cleaned = str(candidate).strip()
+        if cleaned and cleaned.lower() not in {x.lower() for x in tag_list}:
+            tag_list.append(cleaned)
+
+    return YouTubeShortSuggestions(
+        caption_headline=primary_hook,
+        alternative_captions=alt_hooks[:5],
+        description=social.youtube_description,
+        tags=tag_list[:12],
+        hashtags=social.hashtags[:10],
+        engagement_question=social.engagement_question,
+    )
 
 
 def validate_youtube_url(raw_url: str) -> tuple[str, str]:
@@ -420,6 +470,14 @@ def download_youtube_direct_high_quality(raw_url: str, settings: Settings) -> Yo
 
     raw_title = str(info.get("title") or f"YouTube Short {video_key}").strip()[:140]
     channel = str(info.get("channel") or info.get("uploader") or "YouTube Creator").strip()[:80]
+    raw_tags = [str(t) for t in (info.get("tags") or []) if str(t).strip()][:8]
+    raw_desc = str(info.get("description") or "").strip()[:300]
+    suggestions = build_youtube_short_suggestions(
+        title=raw_title or f"YouTube Short {video_key}",
+        channel=channel,
+        transcript_text=raw_desc,
+        raw_tags=raw_tags,
+    )
     safe_name = make_safe_filename(raw_title)
     download_name = f"{safe_name}_{video_key}_{metadata.height}p.mp4"
 
@@ -433,4 +491,5 @@ def download_youtube_direct_high_quality(raw_url: str, settings: Settings) -> Yo
         file_name=download_name,
         thumbnail_path=thumb_path,
         metadata=metadata,
+        suggestions=suggestions,
     )

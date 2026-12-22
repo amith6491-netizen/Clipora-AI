@@ -371,6 +371,12 @@ class _InMemoryViralDB:
         d = self._yt_downloads.get(item_id)
         return dict(d) if d else None
 
+    async def update_youtube_download(self, item_id: str, fields: dict):
+        if item_id not in self._yt_downloads:
+            return None
+        self._yt_downloads[item_id].update(fields)
+        return dict(self._yt_downloads[item_id])
+
     async def delete_youtube_download(self, item_id: str):
         self._yt_downloads.pop(item_id, None)
 
@@ -699,8 +705,44 @@ def test_custom_clip_duration_and_english_translation(tmp_path: Path, monkeypatc
 
 def test_youtube_direct_short_download_endpoints(tmp_path: Path, monkeypatch):
     from app.core.media_tools import VideoMetadata
+    from app.models.schemas import BrandingOverlay, CleanupRegion, YouTubeShortSuggestions
     import app.api.routes_youtube_downloads as ryd_mod
-    from app.services.youtube_service import YouTubeDirectDownloadResult
+    from app.services.render_service import build_youtube_cleanup_graph, generate_youtube_short_ass_file
+    from app.services.youtube_service import YouTubeDirectDownloadResult, build_youtube_short_suggestions
+
+    # Verify overlay cleanup filter generation (delogo, blur, crop) and ASS branding generation
+    delogo_graph, split_delogo = build_youtube_cleanup_graph(
+        1080, 1920, CleanupRegion(enabled=True, preset="bottom_banner", mode="delogo")
+    )
+    assert delogo_graph and "delogo=" in delogo_graph and split_delogo is False
+
+    blur_graph, split_blur = build_youtube_cleanup_graph(
+        1080, 1920, CleanupRegion(enabled=True, preset="bottom_right_sticker", mode="blur")
+    )
+    assert blur_graph and "boxblur=" in blur_graph and split_blur is True
+
+    crop_graph, _ = build_youtube_cleanup_graph(
+        1080, 1920, CleanupRegion(enabled=True, preset="top_and_bottom_crop", mode="crop")
+    )
+    assert crop_graph and "crop=" in crop_graph
+
+    ass_out = generate_youtube_short_ass_file(
+        duration=22.5,
+        target_width=1080,
+        target_height=1920,
+        output_ass_path=tmp_path / "yt_brand.ass",
+        branding=BrandingOverlay(channel_name="@MyChannel", instagram_handle="@my.insta", position="bottom"),
+        cues=[],
+        captions_enabled=False,
+        headline_text="WAIT FOR THE CLUTCH!",
+        burn_headline=True,
+    )
+    assert ass_out and ass_out.exists()
+    ass_txt = ass_out.read_text(encoding="utf-8")
+    assert "BrandWatermark" in ass_txt
+    assert "@MyChannel" in ass_txt
+    assert "IG: @my.insta" in ass_txt
+    assert "WAIT FOR THE CLUTCH!" in ass_txt
 
     settings = Settings(storage_root=tmp_path / "yt_dl_storage")
     settings.ensure_dirs()
@@ -729,6 +771,7 @@ def test_youtube_direct_short_download_endpoints(tmp_path: Path, monkeypatch):
             format_name="mov,mp4,m4a,3gp,3g2,mj2",
             size_bytes=len(b"fake-yt-short-mp4"),
         ),
+        suggestions=build_youtube_short_suggestions("Crazy Clutch YouTube Short", "ProGamer"),
     )
 
     monkeypatch.setattr(ryd_mod, "download_youtube_direct_high_quality", lambda _url, _s: fake_res)
@@ -764,6 +807,58 @@ def test_youtube_direct_short_download_endpoints(tmp_path: Path, monkeypatch):
         assert data["video_key"] == "shortId9876"
         assert data["width"] == 1080 and data["height"] == 1920
         assert data["download_url"] == "/api/youtube-downloads/ytitem1/file?download=true"
+        assert len(data["suggestions"]["hashtags"]) >= 1
+        assert len(data["suggestions"]["tags"]) >= 1
+
+        # Test PATCH updates (branding & cleanup)
+        patch_res = client.patch(
+            "/api/youtube-downloads/ytitem1",
+            json={
+                "cleanup": {"enabled": True, "preset": "bottom_banner", "mode": "blur"},
+                "branding": {"channel_name": "@CustomChan", "instagram_handle": "custom.ig"},
+            },
+        )
+        assert patch_res.status_code == 200
+        assert patch_res.json()["branding"]["channel_name"] == "@CustomChan"
+
+        # Test /suggest endpoint
+        sug_stub = (
+            YouTubeShortSuggestions(
+                caption_headline="SPOKEN CLUTCH MOMENT!",
+                alternative_captions=["ALT 1"],
+                description="Spoken description",
+                tags=["clutch", "shorts"],
+                hashtags=["#Shorts", "#Clutch"],
+            ).model_dump(),
+            [{"id": "c1", "start": 0.0, "end": 2.0, "text": "Insane clutch!"}],
+        )
+        monkeypatch.setattr(ryd_mod, "_generate_suggestions_and_captions_sync", lambda *_a: sug_stub)
+        sug_res = client.post("/api/youtube-downloads/ytitem1/suggest")
+        assert sug_res.status_code == 200
+        assert sug_res.json()["suggestions"]["caption_headline"] == "SPOKEN CLUTCH MOMENT!"
+        assert len(sug_res.json()["subtitles"]) == 1
+
+        # Test /render endpoint and custom MP4 download
+        def _fake_custom_render(*_args, **_kwargs):
+            out_c = settings.youtube_downloads_dir / "ytitem1_custom.mp4"
+            out_c.write_bytes(b"custom-cleaned-branded-mp4")
+            return out_c, 26
+
+        monkeypatch.setattr(ryd_mod, "render_youtube_short_custom", _fake_custom_render)
+        rnd_res = client.post(
+            "/api/youtube-downloads/ytitem1/render",
+            json={
+                "cleanup": {"enabled": True, "preset": "bottom_banner", "mode": "delogo"},
+                "branding": {"channel_name": "@CustomChan", "instagram_handle": "@custom.ig"},
+                "captions_enabled": True,
+                "burn_caption_headline": True,
+            },
+        )
+        assert rnd_res.status_code == 200
+        assert rnd_res.json()["rendered_download_url"] == "/api/youtube-downloads/ytitem1/file?variant=custom&download=true"
+        custom_file_res = client.get(rnd_res.json()["rendered_download_url"])
+        assert custom_file_res.status_code == 200
+        assert custom_file_res.content == b"custom-cleaned-branded-mp4"
 
         list_res = client.get("/api/youtube-downloads")
         assert list_res.status_code == 200

@@ -10,6 +10,8 @@ from app.core.config import Settings
 from app.core.media_tools import run_ffmpeg_command
 from app.models.schemas import (
     AspectRatio,
+    BrandingOverlay,
+    CleanupRegion,
     CompositionMode,
     ExportPlatform,
     ExportQuality,
@@ -501,3 +503,247 @@ def create_clips_zip_archive(
                 zf.write(file_path, arcname=arcname)
 
     return zip_path, zip_name, zip_path.stat().st_size
+
+
+_CLEANUP_PRESET_BOXES: dict[str, tuple[float, float, float, float]] = {
+    "top_banner": (0.04, 0.04, 0.92, 0.14),
+    "bottom_banner": (0.04, 0.76, 0.92, 0.15),
+    "bottom_right_sticker": (0.62, 0.76, 0.34, 0.14),
+    "top_left_sticker": (0.04, 0.05, 0.40, 0.12),
+}
+
+
+def resolve_cleanup_box_pixels(src_width: int, src_height: int, cleanup: CleanupRegion) -> tuple[int, int, int, int]:
+    """Resolve safe pixel bounds (x, y, w, h) inside [1..w-1, 1..h-1] for FFmpeg delogo/blur."""
+    px, py, pw, ph = _CLEANUP_PRESET_BOXES.get(
+        cleanup.preset,
+        (cleanup.x_pct, cleanup.y_pct, cleanup.w_pct, cleanup.h_pct),
+    )
+    bx = max(1, min(src_width - 6, int(round(px * src_width))))
+    by = max(1, min(src_height - 6, int(round(py * src_height))))
+    bw = max(4, min(src_width - 1 - bx, int(round(pw * src_width))))
+    bh = max(4, min(src_height - 1 - by, int(round(ph * src_height))))
+    return bx, by, bw, bh
+
+
+def build_youtube_cleanup_graph(src_width: int, src_height: int, cleanup: CleanupRegion) -> tuple[str | None, bool]:
+    """Return (ffmpeg filter snippet, is_multi_branch_split) for removing/blurring overlays."""
+    if not cleanup.enabled or cleanup.preset == "none":
+        return None, False
+
+    if cleanup.preset == "top_and_bottom_crop" or cleanup.mode == "crop":
+        if cleanup.preset == "top_and_bottom_crop":
+            y_off = max(2, int(round(src_height * 0.12)) - (int(round(src_height * 0.12)) % 2))
+            crop_h = max(64, int(round(src_height * 0.74)) - (int(round(src_height * 0.74)) % 2))
+            crop_h = min(src_height - y_off, crop_h)
+            crop_h -= crop_h % 2
+        else:
+            bx, by, _bw, bh = resolve_cleanup_box_pixels(src_width, src_height, cleanup)
+            if by + bh * 0.5 >= src_height * 0.5:
+                y_off = 0
+                crop_h = max(64, by - (by % 2))
+            else:
+                y_off = min(src_height - 64, (by + bh) - ((by + bh) % 2))
+                crop_h = max(64, (src_height - y_off) - ((src_height - y_off) % 2))
+        return f"crop={src_width}:{crop_h}:0:{y_off},scale={src_width}:{src_height}:flags=lanczos,setsar=1", False
+
+    bx, by, bw, bh = resolve_cleanup_box_pixels(src_width, src_height, cleanup)
+    if cleanup.mode == "blur":
+        bw_even = max(4, bw - (bw % 2))
+        bh_even = max(4, bh - (bh % 2))
+        bx_safe = min(bx, src_width - bw_even)
+        by_safe = min(by, src_height - bh_even)
+        graph = (
+            f"split=2[cl_base][cl_patch];"
+            f"[cl_patch]crop={bw_even}:{bh_even}:{bx_safe}:{by_safe},boxblur=16:2[cl_blur];"
+            f"[cl_base][cl_blur]overlay={bx_safe}:{by_safe}"
+        )
+        return graph, True
+
+    return f"delogo=x={bx}:y={by}:w={bw}:h={bh}:show=0", False
+
+
+def _format_branding_text(branding: BrandingOverlay) -> str:
+    parts: list[str] = []
+    if branding.channel_name.strip():
+        parts.append(branding.channel_name.strip())
+    if branding.instagram_handle.strip():
+        handle = branding.instagram_handle.strip().lstrip("@")
+        parts.append(f"IG: @{handle}")
+    return "  •  ".join(parts)
+
+
+def generate_youtube_short_ass_file(
+    duration: float,
+    target_width: int,
+    target_height: int,
+    output_ass_path: Path,
+    branding: BrandingOverlay,
+    cues: list[SubtitleCue],
+    captions_enabled: bool = False,
+    headline_text: str = "",
+    burn_headline: bool = False,
+) -> Path | None:
+    """Build ASS overlay with custom channel/Instagram branding, optional headline, and captions."""
+    brand_label = _format_branding_text(branding)
+    has_brand = bool(brand_label)
+    has_headline = bool(burn_headline and headline_text.strip())
+    has_cues = bool(captions_enabled and cues)
+    if not (has_brand or has_headline or has_cues):
+        return None
+
+    scale_factor = target_height / 1280.0
+    brand_size = max(18, int(round(branding.font_size * scale_factor * 1.15)))
+    brand_align = {
+        "bottom_left": 1,
+        "bottom": 2,
+        "bottom_right": 3,
+        "top_left": 7,
+        "top": 8,
+        "top_right": 9,
+    }[branding.position]
+    brand_margin_v = int(round(target_height * (0.06 if "top" in branding.position else 0.08)))
+    margin_lr = int(round(target_width * 0.06))
+    brand_border_style = 3 if branding.show_pill else 1
+    brand_primary = hex_to_ass_color(branding.text_color, 1.0)
+    brand_back = hex_to_ass_color("#0B0F19", 0.80 if branding.show_pill else 0.55)
+    brand_outline = hex_to_ass_color("#000000", 0.95)
+
+    cap_font = max(22, int(round(34 * scale_factor * 1.25)))
+    cap_margin_v = int(round(target_height * 0.16))
+    hook_font = max(24, int(round(34 * scale_factor * 1.20)))
+    hook_margin_v = int(round(target_height * 0.11))
+
+    lines = [
+        "[Script Info]",
+        "ScriptType: v4.00+",
+        f"PlayResX: {target_width}",
+        f"PlayResY: {target_height}",
+        "WrapStyle: 2",
+        "ScaledBorderAndShadow: yes",
+        "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+        "Alignment, MarginL, MarginR, MarginV, Encoding",
+        f"Style: Default,DejaVu Sans,{cap_font},&H00FFFFFF,&H0015CCFA,&H00000000,&HB0090D16,"
+        f"-1,0,0,0,100,100,0,0,3,3,0,2,{margin_lr},{margin_lr},{cap_margin_v},1",
+        f"Style: HookBanner,DejaVu Sans,{hook_font},&H00FFFFFF,&H0015CCFA,&H00000000,&HE0111827,"
+        f"-1,0,0,0,100,100,0,0,3,3,0,8,{margin_lr},{margin_lr},{hook_margin_v},1",
+        f"Style: BrandWatermark,DejaVu Sans,{brand_size},{brand_primary},{brand_primary},{brand_outline},{brand_back},"
+        f"-1,0,0,0,100,100,0,0,{brand_border_style},3,0,{brand_align},{margin_lr},{margin_lr},{brand_margin_v},1",
+        "",
+        "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ]
+
+    end_ts = _format_ass_timestamp(max(0.5, duration))
+    if has_brand:
+        lines.append(f"Dialogue: 2,0:00:00.00,{end_ts},BrandWatermark,,0,0,0,,{_escape_ass_text(brand_label)}")
+
+    if has_headline:
+        hook_end = _format_ass_timestamp(min(max(0.5, duration), 3.5))
+        lines.append(
+            f"Dialogue: 1,0:00:00.00,{hook_end},HookBanner,,0,0,0,,{{\\fad(120,250)}}{_escape_ass_text(headline_text.strip())}"
+        )
+
+    if has_cues:
+        default_style = SubtitleStyle(preset="gaming_viral", animation="word_highlight", auto_emojis=True)
+        for cue in cues:
+            if cue.end <= 0.0 or cue.start >= duration:
+                continue
+            rel_s = max(0.0, cue.start)
+            rel_e = min(duration, cue.end)
+            if rel_e - rel_s < 0.12:
+                continue
+            txt = _format_animated_cue_ass(cue, default_style, cue.start, None)
+            lines.append(f"Dialogue: 0,{_format_ass_timestamp(rel_s)},{_format_ass_timestamp(rel_e)},Default,,0,0,0,,{txt}")
+
+    output_ass_path.parent.mkdir(parents=True, exist_ok=True)
+    output_ass_path.write_text("\n".join(lines), encoding="utf-8")
+    return output_ass_path
+
+
+def render_youtube_short_custom(
+    source_path: Path,
+    src_width: int,
+    src_height: int,
+    duration: float,
+    has_audio: bool,
+    output_path: Path,
+    ass_dir: Path,
+    item_id: str,
+    cleanup: CleanupRegion,
+    branding: BrandingOverlay,
+    cues: list[SubtitleCue],
+    captions_enabled: bool,
+    headline_text: str,
+    burn_headline: bool,
+    settings: Settings,
+) -> tuple[Path, int]:
+    """Render a customized YouTube Short MP4 with overlay cleanup, branding, and optional captions."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    ass_path = generate_youtube_short_ass_file(
+        duration=duration,
+        target_width=src_width,
+        target_height=src_height,
+        output_ass_path=ass_dir / f"yt_{item_id}_custom.ass",
+        branding=branding,
+        cues=cues,
+        captions_enabled=captions_enabled,
+        headline_text=headline_text,
+        burn_headline=burn_headline,
+    )
+    cleanup_graph, is_split = build_youtube_cleanup_graph(src_width, src_height, cleanup)
+
+    if ass_path is None and cleanup_graph is None:
+        if source_path != output_path:
+            output_path.write_bytes(source_path.read_bytes())
+        return output_path, output_path.stat().st_size
+
+    ass_filter = ""
+    if ass_path is not None:
+        escaped_ass = ass_path.resolve().as_posix().replace(":", r"\:").replace("'", r"\'")
+        ass_filter = f"ass='{escaped_ass}'"
+
+    if cleanup_graph and ass_filter:
+        if is_split:
+            filter_complex = f"[0:v]{cleanup_graph}[vclean];[vclean]{ass_filter}[vout]"
+        else:
+            filter_complex = f"[0:v]{cleanup_graph},{ass_filter}[vout]"
+    elif cleanup_graph:
+        filter_complex = f"[0:v]{cleanup_graph}[vout]"
+    else:
+        filter_complex = f"[0:v]{ass_filter}[vout]"
+
+    args: list[str] = [
+        "-y",
+        "-i",
+        str(source_path),
+        "-filter_complex",
+        filter_complex,
+        "-map",
+        "[vout]",
+    ]
+    if has_audio:
+        args.extend(["-map", "0:a?", "-c:a", "aac", "-b:a", "192k"])
+    else:
+        args.append("-an")
+
+    args.extend(
+        [
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-crf",
+            "18",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            str(output_path),
+        ]
+    )
+    run_ffmpeg_command(args, settings=settings)
+    return output_path, output_path.stat().st_size

@@ -338,6 +338,52 @@ export interface InstagramDownload {
   created_at: string;
 }
 
+export type OverlayCleanupPreset =
+  | "none"
+  | "top_banner"
+  | "bottom_banner"
+  | "bottom_right_sticker"
+  | "top_left_sticker"
+  | "top_and_bottom_crop"
+  | "custom_box";
+
+export type OverlayCleanupMode = "delogo" | "blur" | "crop";
+export type BrandingPosition =
+  | "top"
+  | "bottom"
+  | "top_left"
+  | "top_right"
+  | "bottom_left"
+  | "bottom_right";
+
+export interface CleanupRegion {
+  enabled: boolean;
+  preset: OverlayCleanupPreset;
+  mode: OverlayCleanupMode;
+  x_pct: number;
+  y_pct: number;
+  w_pct: number;
+  h_pct: number;
+}
+
+export interface BrandingOverlay {
+  channel_name: string;
+  instagram_handle: string;
+  position: BrandingPosition;
+  show_pill: boolean;
+  text_color: string;
+  font_size: number;
+}
+
+export interface YouTubeShortSuggestions {
+  caption_headline: string;
+  alternative_captions: string[];
+  description: string;
+  tags: string[];
+  hashtags: string[];
+  engagement_question: string;
+}
+
 export interface YouTubeDirectDownload {
   id: string;
   url: string;
@@ -352,6 +398,14 @@ export interface YouTubeDirectDownload {
   preview_url: string;
   download_url: string;
   thumbnail_url: string;
+  cleanup: CleanupRegion;
+  branding: BrandingOverlay;
+  suggestions: YouTubeShortSuggestions;
+  captions_enabled: boolean;
+  subtitles: SubtitleCue[];
+  rendered_file_name?: string | null;
+  rendered_download_url?: string | null;
+  rendered_file_size_bytes?: number | null;
   created_at: string;
 }
 

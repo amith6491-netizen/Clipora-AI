@@ -374,6 +374,63 @@ class YouTubeDirectDownloadIn(BaseModel):
     url: str = Field(min_length=8, max_length=500)
 
 
+OverlayCleanupPreset = Literal[
+    "none",
+    "top_banner",
+    "bottom_banner",
+    "bottom_right_sticker",
+    "top_left_sticker",
+    "top_and_bottom_crop",
+    "custom_box",
+]
+OverlayCleanupMode = Literal["delogo", "blur", "crop"]
+BrandingPosition = Literal["top", "bottom", "top_left", "top_right", "bottom_left", "bottom_right"]
+
+
+class CleanupRegion(BaseModel):
+    enabled: bool = False
+    preset: OverlayCleanupPreset = "none"
+    mode: OverlayCleanupMode = "delogo"
+    x_pct: float = Field(default=0.05, ge=0.0, le=0.95)
+    y_pct: float = Field(default=0.76, ge=0.0, le=0.95)
+    w_pct: float = Field(default=0.90, ge=0.05, le=1.0)
+    h_pct: float = Field(default=0.14, ge=0.03, le=0.60)
+
+
+class BrandingOverlay(BaseModel):
+    channel_name: str = Field(default="", max_length=60)
+    instagram_handle: str = Field(default="", max_length=60)
+    position: BrandingPosition = "bottom"
+    show_pill: bool = True
+    text_color: str = Field(default="#FFFFFF", pattern=r"^#[0-9A-Fa-f]{6}$")
+    font_size: int = Field(default=28, ge=16, le=56)
+
+
+class YouTubeShortSuggestions(BaseModel):
+    caption_headline: str = ""
+    alternative_captions: list[str] = Field(default_factory=list)
+    description: str = ""
+    tags: list[str] = Field(default_factory=list)
+    hashtags: list[str] = Field(default_factory=list)
+    engagement_question: str = ""
+
+
+class YouTubeDirectUpdateIn(BaseModel):
+    cleanup: CleanupRegion | None = None
+    branding: BrandingOverlay | None = None
+    suggestions: YouTubeShortSuggestions | None = None
+    captions_enabled: bool | None = None
+    subtitles: list[SubtitleCue] | None = None
+
+
+class YouTubeDirectRenderIn(BaseModel):
+    cleanup: CleanupRegion | None = None
+    branding: BrandingOverlay | None = None
+    suggestions: YouTubeShortSuggestions | None = None
+    captions_enabled: bool | None = None
+    burn_caption_headline: bool = False
+
+
 class YouTubeDirectDownloadOut(BaseModel):
     id: str
     url: str
@@ -388,6 +445,14 @@ class YouTubeDirectDownloadOut(BaseModel):
     preview_url: str
     download_url: str
     thumbnail_url: str
+    cleanup: CleanupRegion = Field(default_factory=CleanupRegion)
+    branding: BrandingOverlay = Field(default_factory=BrandingOverlay)
+    suggestions: YouTubeShortSuggestions = Field(default_factory=YouTubeShortSuggestions)
+    captions_enabled: bool = False
+    subtitles: list[SubtitleCue] = Field(default_factory=list)
+    rendered_file_name: str | None = None
+    rendered_download_url: str | None = None
+    rendered_file_size_bytes: int | None = None
     created_at: datetime
 
 

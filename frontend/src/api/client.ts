@@ -1,6 +1,8 @@
 import type {
   AspectRatio,
   AuthResponse,
+  BrandingOverlay,
+  CleanupRegion,
   Clip,
   ClipUpdatePayload,
   CompositionMode,
@@ -11,6 +13,7 @@ import type {
   InstagramDownload,
   MomentCategory,
   ProgressEventPayload,
+  SubtitleCue,
   SubtitlePreset,
   SubtitleStyle,
   SystemHealth,
@@ -19,6 +22,7 @@ import type {
   VideoProject,
   YouTubeDirectDownload,
   YouTubePreview,
+  YouTubeShortSuggestions,
 } from "../types";
 
 const AUTH_STORAGE_KEY = "clipora_auth_token";
@@ -360,6 +364,40 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url }),
+    }),
+  updateYouTubeDownload: (
+    itemId: string,
+    payload: {
+      cleanup?: CleanupRegion;
+      branding?: BrandingOverlay;
+      suggestions?: YouTubeShortSuggestions;
+      captions_enabled?: boolean;
+      subtitles?: SubtitleCue[];
+    }
+  ) =>
+    requestJson<YouTubeDirectDownload>(`/api/youtube-downloads/${itemId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  generateYouTubeSuggestions: (itemId: string) =>
+    requestJson<YouTubeDirectDownload>(`/api/youtube-downloads/${itemId}/suggest`, {
+      method: "POST",
+    }),
+  renderYouTubeDownload: (
+    itemId: string,
+    payload: {
+      cleanup?: CleanupRegion;
+      branding?: BrandingOverlay;
+      suggestions?: YouTubeShortSuggestions;
+      captions_enabled?: boolean;
+      burn_caption_headline?: boolean;
+    }
+  ) =>
+    requestJson<YouTubeDirectDownload>(`/api/youtube-downloads/${itemId}/render`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
     }),
   deleteYouTubeDownload: (itemId: string) =>
     requestJson<void>(`/api/youtube-downloads/${itemId}`, { method: "DELETE" }),
