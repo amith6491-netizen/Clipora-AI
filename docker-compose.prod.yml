@@ -1,6 +1,7 @@
 services:
   mongodb:
     image: mongo:8.0
+    pull_policy: if_not_present
     container_name: clipora-mongodb
     restart: always
     volumes:
@@ -30,6 +31,8 @@ services:
       WHISPER_MODEL_SIZE: ${WHISPER_MODEL_SIZE:-base}
       MIN_VIDEO_DURATION_SECONDS: ${MIN_VIDEO_DURATION_SECONDS:-10}
       MAX_VIDEO_DURATION_SECONDS: ${MAX_VIDEO_DURATION_SECONDS:-1200}
+      MAX_YOUTUBE_DURATION_SECONDS: ${MAX_YOUTUBE_DURATION_SECONDS:-10800}
+      TRANSLATE_TO_ENGLISH: ${TRANSLATE_TO_ENGLISH:-true}
       YTDLP_PROXY: ${YTDLP_PROXY:-}
       INSTAGRAM_COOKIES_FILE: ${INSTAGRAM_COOKIES_FILE:-}
     volumes:

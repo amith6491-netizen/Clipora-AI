@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import importlib.util
 from pathlib import Path
 import re
 from urllib.parse import urlparse
@@ -112,6 +113,19 @@ def _classify_instagram_error(exc: Exception) -> tuple[int, str]:
     )
 
 
+def _resolve_impersonate_target():
+    """Enable Chrome TLS browser impersonation when curl_cffi is installed and supported by yt-dlp."""
+    if importlib.util.find_spec("curl_cffi") is None:
+        return None
+    try:
+        import yt_dlp.networking._curlcffi  # noqa: F401
+        from yt_dlp.networking.impersonate import ImpersonateTarget
+
+        return ImpersonateTarget("chrome")
+    except Exception:
+        return None
+
+
 def download_instagram_high_quality(raw_url: str, settings: Settings) -> InstagramVideoResult:
     """Download an Instagram Reel or video in highest available MP4 quality without AI splitting."""
     import yt_dlp
@@ -138,6 +152,9 @@ def download_instagram_high_quality(raw_url: str, settings: Settings) -> Instagr
     }
     if settings.ytdlp_proxy and settings.ytdlp_proxy.strip():
         ydl_opts["proxy"] = settings.ytdlp_proxy.strip()
+    impersonate_target = _resolve_impersonate_target()
+    if impersonate_target is not None:
+        ydl_opts["impersonate"] = impersonate_target
     if settings.instagram_cookies_file:
         cookie_path = Path(settings.instagram_cookies_file)
         if cookie_path.is_file():

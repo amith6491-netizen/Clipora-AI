@@ -177,3 +177,8 @@ def test_instagram_ssl_error_and_proxy_cookie_opts(client, test_settings, tmp_pa
     empty_env = Settings(ytdlp_proxy="  ", instagram_cookies_file="")
     assert empty_env.ytdlp_proxy is None
     assert empty_env.instagram_cookies_file is None
+
+    import app.services.instagram_service as ig_svc
+
+    with patch.object(ig_svc.importlib.util, "find_spec", return_value=None):
+        assert ig_svc._resolve_impersonate_target() is None

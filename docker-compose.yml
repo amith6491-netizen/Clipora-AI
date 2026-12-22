@@ -1,12 +1,18 @@
 services:
   mongodb:
     image: mongo:8.0
+    pull_policy: if_not_present
     container_name: clipora-mongodb
     restart: unless-stopped
     ports:
       - "27017:27017"
     volumes:
       - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   backend:
     build:
@@ -14,7 +20,8 @@ services:
     container_name: clipora-backend
     restart: unless-stopped
     depends_on:
-      - mongodb
+      mongodb:
+        condition: service_healthy
     ports:
       - "8000:8000"
     environment:
@@ -24,6 +31,7 @@ services:
       CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
       MAX_VIDEO_DURATION_SECONDS: ${MAX_VIDEO_DURATION_SECONDS:-1200}
       MAX_YOUTUBE_DURATION_SECONDS: ${MAX_YOUTUBE_DURATION_SECONDS:-10800}
+      TRANSLATE_TO_ENGLISH: ${TRANSLATE_TO_ENGLISH:-true}
       YTDLP_PROXY: ${YTDLP_PROXY:-}
       INSTAGRAM_COOKIES_FILE: ${INSTAGRAM_COOKIES_FILE:-}
     volumes:

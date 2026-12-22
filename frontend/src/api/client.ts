@@ -17,6 +17,7 @@ import type {
   TranscriptPayload,
   User,
   VideoProject,
+  YouTubeDirectDownload,
   YouTubePreview,
 } from "../types";
 
@@ -352,6 +353,16 @@ export const api = {
     }),
   deleteInstagramDownload: (itemId: string) =>
     requestJson<void>(`/api/instagram/${itemId}`, { method: "DELETE" }),
+
+  listYouTubeDownloads: () => requestJson<YouTubeDirectDownload[]>("/api/youtube-downloads"),
+  downloadYouTubeDirectVideo: (url: string) =>
+    requestJson<YouTubeDirectDownload>("/api/youtube-downloads/download", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    }),
+  deleteYouTubeDownload: (itemId: string) =>
+    requestJson<void>(`/api/youtube-downloads/${itemId}`, { method: "DELETE" }),
 };
 
 export function subscribeToProgress(

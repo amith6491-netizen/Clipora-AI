@@ -10,6 +10,7 @@ import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
 import { ProcessingPage } from "./pages/ProcessingPage";
 import { UploadPage } from "./pages/UploadPage";
+import { YouTubeDownloaderPage } from "./pages/YouTubeDownloaderPage";
 
 export function App() {
   return (
@@ -44,6 +45,16 @@ export function App() {
               <ProtectedRoute>
                 <AppShell>
                   <InstagramDownloaderPage />
+                </AppShell>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/youtube-downloader"
+            element={
+              <ProtectedRoute>
+                <AppShell>
+                  <YouTubeDownloaderPage />
                 </AppShell>
               </ProtectedRoute>
             }

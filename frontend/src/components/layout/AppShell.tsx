@@ -14,6 +14,7 @@ import {
   Sparkles,
   UploadCloud,
   X,
+  Youtube,
 } from "lucide-react";
 import { api } from "../../api/client";
 import { useAuth } from "../../context/AuthContext";
@@ -67,6 +68,12 @@ export function AppShell({ children }: AppShellProps) {
       label: "Instagram Downloader",
       icon: Instagram,
       matches: (p: string) => p === "/instagram",
+    },
+    {
+      to: "/youtube-downloader",
+      label: "YouTube Short Downloader",
+      icon: Youtube,
+      matches: (p: string) => p === "/youtube-downloader",
     },
     {
       to: "/processing",

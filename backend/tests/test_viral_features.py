@@ -13,6 +13,7 @@ from app.main import create_app
 from app.models.schemas import (
     AudioSignals,
     FacecamBox,
+    ScoreBreakdown,
     SubtitleCue,
     SubtitleStyle,
     TranscriptSegment,
@@ -27,7 +28,7 @@ from app.services.nlp_service import (
 )
 from app.services.ranking_service import RankedClipCandidate, select_and_rank_shorts
 from app.services.render_service import build_crop_scale_filter, generate_ass_subtitle_file
-from app.services.scene_service import VisualTimelineProfile
+from app.services.scene_service import SceneCut, VisualTimelineProfile
 from app.services.transcription_service import (
     build_subtitle_cues_from_segments,
     contains_non_latin_script,
@@ -80,12 +81,16 @@ def test_gaming_detection_event_fusion_and_audio_intelligence():
     zcr = np.full_like(times, 0.45)
     exc = np.clip(0.55 * rms + 0.45 * flux, 0.0, 1.0)
     profile = AudioEnergyProfile(
+        sample_rate=16000,
+        duration=20.0,
+        hop_seconds=0.25,
         times=times,
         rms_norm=rms,
         flux_norm=flux,
         zcr_norm=zcr,
         excitement_curve=exc,
-        duration=20.0,
+        avg_energy=float(np.mean(rms)),
+        peak_count=1,
     )
     signals, peak_t = analyze_audio_intelligence_window(
         profile=profile,
@@ -113,7 +118,28 @@ def test_gaming_detection_event_fusion_and_audio_intelligence():
     assert isinstance(secondary, list)
 
 
-def test_hooks_social_content_and_viral_ranking_math(tmp_path: Path):
+def _make_dummy_embedder():
+    class _DummyEmbedder:
+        def encode(self, texts, normalize_embeddings=True, show_progress_bar=False):
+            vecs = np.zeros((len(texts), 32), dtype=np.float32)
+            for row_i, txt in enumerate(texts):
+                for tok in txt.lower().split():
+                    vecs[row_i, sum(ord(ch) for ch in tok) % 32] += 1.0
+                norm = float(np.linalg.norm(vecs[row_i]))
+                if norm > 0:
+                    vecs[row_i] /= norm
+                else:
+                    vecs[row_i, 0] = 1.0
+            return vecs
+
+    return _DummyEmbedder()
+
+
+def test_hooks_social_content_and_viral_ranking_math(tmp_path: Path, monkeypatch):
+    import app.services.nlp_service as nlp_mod
+
+    monkeypatch.setattr(nlp_mod, "get_sentence_embedder", lambda *_a, **_kw: _make_dummy_embedder())
+
     hook, alts = generate_clip_hooks(
         text="Wait how did he escape five star police chase in that buggy car crash!",
         title="Five Star Escape Crash",
@@ -162,38 +188,38 @@ def test_hooks_social_content_and_viral_ranking_math(tmp_path: Path):
         ),
         TranscriptSegment(
             id=2,
-            start=18.0,
-            end=24.0,
+            start=26.0,
+            end=33.0,
             text="Meanwhile on the other side of the map we organize inventory calmly.",
             words=[],
         ),
         TranscriptSegment(
             id=3,
-            start=24.5,
-            end=31.0,
+            start=33.5,
+            end=45.0,
             text="Sorting blocks quietly and planning the base roof layout next.",
             words=[],
         ),
     ]
     visual_prof = VisualTimelineProfile(
-        duration=32.0,
-        width=1920,
-        height=1080,
-        scene_boundaries=[0.0, 14.0, 32.0],
-        sample_times=np.arange(0.0, 32.0, 1.0),
-        motion_scores=np.full(32, 0.5),
-        sharpness_scores=np.full(32, 0.6),
-        face_centers=np.full(32, 0.5),
+        duration=48.0,
+        scenes=[SceneCut(start=0.0, end=14.0), SceneCut(start=14.0, end=48.0)],
+        cut_timestamps=[14.0, 26.0],
+        sample_times=np.arange(0.0, 48.0, 1.0),
+        motion_norm=np.full(48, 0.5, dtype=np.float32),
+        sharpness_norm=np.full(48, 0.6, dtype=np.float32),
+        face_presence=np.ones(48, dtype=np.float32),
+        face_center_x=np.full(48, 0.5, dtype=np.float32),
+        luminance_spike=np.array([0.85 if i < 14 else 0.15 for i in range(48)], dtype=np.float32),
+        action_center_x=np.full(48, 0.55, dtype=np.float32),
         facecam_box=FacecamBox(detected=True, corner="top_left", x=0.02, y=0.02, width=0.22, height=0.24),
-        visual_surprise_scores=np.array([75.0 if i < 14 else 15.0 for i in range(32)], dtype=float),
-        action_center_x=np.full(32, 0.55),
     )
 
     ranked, total_pool = select_and_rank_shorts(
         segments=segments,
         audio_profile=None,
         visual_profile=visual_prof,
-        video_duration=32.0,
+        video_duration=48.0,
         target_shorts_count=2,
         settings=settings,
         project_title="GTA 6 Crazy Gameplay Stream",
@@ -303,6 +329,7 @@ class _InMemoryViralDB:
             }
         }
         self._exports: dict[str, dict] = {}
+        self._yt_downloads: dict[str, dict] = {}
 
     async def get_video(self, video_id: str):
         return self._videos.get(video_id)
@@ -333,6 +360,20 @@ class _InMemoryViralDB:
     async def insert_export(self, doc: dict):
         self._exports[doc["_id"]] = dict(doc)
 
+    async def insert_youtube_download(self, doc: dict):
+        self._yt_downloads[doc["_id"]] = dict(doc)
+
+    async def list_youtube_downloads(self, limit: int = 50, user_id: str | None = None):
+        docs = [dict(d) for d in self._yt_downloads.values() if not user_id or d.get("user_id") == user_id]
+        return docs[:limit]
+
+    async def get_youtube_download(self, item_id: str):
+        d = self._yt_downloads.get(item_id)
+        return dict(d) if d else None
+
+    async def delete_youtube_download(self, item_id: str):
+        self._yt_downloads.pop(item_id, None)
+
     async def connect(self):
         return None
 
@@ -351,7 +392,7 @@ def test_viral_clip_management_and_export_endpoints(tmp_path: Path, monkeypatch)
         "_id": "vid1",
         "title": "GTA 6 Stream Highlights",
         "original_filename": "gta6.mp4",
-        "format_ext": "mp4",
+        "format_ext": ".mp4",
         "size_bytes": 1000,
         "duration": 120.0,
         "width": 1920,
@@ -513,20 +554,19 @@ def test_viral_clip_management_and_export_endpoints(tmp_path: Path, monkeypatch)
         fake_cand = RankedClipCandidate(
             start=65.0,
             end=81.0,
+            duration=16.0,
             text="Crazy clutch explosion at the vault door!",
             title="Vault Door Clutch",
             category="engaging",
             secondary_categories=["funny"],
-            nlp_score=88.0,
-            audio_score=90.0,
-            visual_score=85.0,
-            hook_score=87.0,
-            completeness_score=90.0,
             engagement_score=89.0,
             viral_score=89.0,
-            score_breakdown=clip1["score_breakdown"],
+            score_breakdown=ScoreBreakdown.model_validate(clip1["score_breakdown"]),
             ai_reason="Huge vault explosion clutch",
             preferred_crop_x_ratio=0.5,
+            scene_cuts=1,
+            audio_peaks=2,
+            embedding=None,
             gaming_event="epic_kill_clutch",
             secondary_events=["explosion_destruction"],
             detected_game="GTA 6",
@@ -594,6 +634,9 @@ def test_viral_clip_management_and_export_endpoints(tmp_path: Path, monkeypatch)
 
 
 def test_custom_clip_duration_and_english_translation(tmp_path: Path, monkeypatch):
+    import app.services.nlp_service as nlp_mod
+
+    monkeypatch.setattr(nlp_mod, "get_sentence_embedder", lambda *_a, **_kw: _make_dummy_embedder())
     assert contains_non_latin_script("یہ بہت زبردست ہے") is True
     assert contains_non_latin_script("यह बहुत बढ़िया है") is True
     assert contains_non_latin_script("Bro did not expect this clutch!") is False
@@ -652,3 +695,87 @@ def test_custom_clip_duration_and_english_translation(tmp_path: Path, monkeypatc
     )
     assert len(ranked) >= 1
     assert 24.8 <= ranked[0].duration <= 45.2
+
+
+def test_youtube_direct_short_download_endpoints(tmp_path: Path, monkeypatch):
+    from app.core.media_tools import VideoMetadata
+    import app.api.routes_youtube_downloads as ryd_mod
+    from app.services.youtube_service import YouTubeDirectDownloadResult
+
+    settings = Settings(storage_root=tmp_path / "yt_dl_storage")
+    settings.ensure_dirs()
+    mp4_path = settings.youtube_downloads_dir / "ytitem1.mp4"
+    mp4_path.write_bytes(b"fake-yt-short-mp4")
+    thumb_path = settings.thumbs_dir / "yt_ytitem1.jpg"
+    thumb_path.write_bytes(b"fake-jpg")
+
+    fake_res = YouTubeDirectDownloadResult(
+        item_id="ytitem1",
+        normalized_url="https://www.youtube.com/watch?v=shortId9876",
+        video_key="shortId9876",
+        title="Crazy Clutch YouTube Short",
+        channel="ProGamer",
+        file_path=mp4_path,
+        file_name="Crazy_Clutch_YouTube_Short_shortId9876_1920p.mp4",
+        thumbnail_path=thumb_path,
+        metadata=VideoMetadata(
+            duration=22.5,
+            width=1080,
+            height=1920,
+            fps=60.0,
+            video_codec="h264",
+            audio_codec="aac",
+            has_audio=True,
+            format_name="mov,mp4,m4a,3gp,3g2,mj2",
+            size_bytes=len(b"fake-yt-short-mp4"),
+        ),
+    )
+
+    monkeypatch.setattr(ryd_mod, "download_youtube_direct_high_quality", lambda _url, _s: fake_res)
+
+    now = datetime.now(timezone.utc)
+    dummy_vid = {
+        "_id": "v0",
+        "title": "Dummy",
+        "original_filename": "d.mp4",
+        "format_ext": ".mp4",
+        "size_bytes": 1,
+        "duration": 20.0,
+        "width": 1280,
+        "height": 720,
+        "fps": 30.0,
+        "status": "completed",
+        "created_at": now,
+        "updated_at": now,
+    }
+    app = create_app(settings)
+    fake_db = _InMemoryViralDB(dummy_vid, [])
+
+    with TestClient(app) as client:
+        app.state.db = fake_db
+        app.state.settings = settings
+
+        dl_res = client.post(
+            "/api/youtube-downloads/download",
+            json={"url": "https://www.youtube.com/shorts/shortId9876"},
+        )
+        assert dl_res.status_code == 201
+        data = dl_res.json()
+        assert data["video_key"] == "shortId9876"
+        assert data["width"] == 1080 and data["height"] == 1920
+        assert data["download_url"] == "/api/youtube-downloads/ytitem1/file?download=true"
+
+        list_res = client.get("/api/youtube-downloads")
+        assert list_res.status_code == 200
+        assert len(list_res.json()) == 1
+
+        file_res = client.get(data["download_url"])
+        assert file_res.status_code == 200
+        assert "attachment" in file_res.headers["content-disposition"]
+
+        thumb_res = client.get(data["thumbnail_url"])
+        assert thumb_res.status_code == 200
+
+        del_res = client.delete(f"/api/youtube-downloads/{data['id']}")
+        assert del_res.status_code == 204
+        assert client.get(data["download_url"]).status_code == 404

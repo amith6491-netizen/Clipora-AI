@@ -15,13 +15,14 @@ import { api, formatDuration, uploadVideoWithProgress } from "../api/client";
 import { ErrorBanner } from "../components/common/ErrorBanner";
 import { DropZoneUploader } from "../components/video/DropZoneUploader";
 import { InstagramDownloaderPanel } from "../components/video/InstagramDownloaderPanel";
+import { YouTubeDownloaderPanel } from "../components/video/YouTubeDownloaderPanel";
 import type { AspectRatio, ExportQuality, YouTubePreview } from "../types";
 
 export function UploadPage() {
   const navigate = useNavigate();
   const abortRef = useRef<AbortController | null>(null);
 
-  const [sourceMode, setSourceMode] = useState<"file" | "youtube" | "instagram">("file");
+  const [sourceMode, setSourceMode] = useState<"file" | "youtube" | "youtube-direct" | "instagram">("file");
   const [minDurationSec, setMinDurationSec] = useState(10);
   const [maxDurationSec, setMaxDurationSec] = useState(1200);
   const [maxYoutubeDurationSec, setMaxYoutubeDurationSec] = useState(10800);
@@ -256,6 +257,22 @@ export function UploadPage() {
           type="button"
           disabled={submitting}
           onClick={() => {
+            setSourceMode("youtube-direct");
+            setError(null);
+          }}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${
+            sourceMode === "youtube-direct"
+              ? "bg-gradient-to-r from-rose-600 to-red-500 text-white shadow"
+              : "text-slate-400 hover:text-white"
+          }`}
+        >
+          <Youtube className="h-4 w-4" />
+          YouTube Short (Direct MP4)
+        </button>
+        <button
+          type="button"
+          disabled={submitting}
+          onClick={() => {
             setSourceMode("instagram");
             setError(null);
           }}
@@ -272,6 +289,8 @@ export function UploadPage() {
 
       {sourceMode === "instagram" ? (
         <InstagramDownloaderPanel />
+      ) : sourceMode === "youtube-direct" ? (
+        <YouTubeDownloaderPanel />
       ) : (
         <>
           <ErrorBanner message={error} onDismiss={() => setError(null)} />

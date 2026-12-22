@@ -4,12 +4,14 @@ import re
 import threading
 from typing import Callable
 from urllib.parse import parse_qs, urlparse
+import uuid
 
 from fastapi import HTTPException, status
 
 from app.core.cancellation import raise_if_cancelled
 from app.core.config import Settings
-from app.core.media_tools import VideoMetadata, probe_video, resolve_media_binaries
+from app.core.media_tools import VideoMetadata, probe_video, resolve_media_binaries, run_ffmpeg_command
+from app.services.render_service import make_safe_filename
 from app.services.storage_service import format_duration_hms, generate_thumbnail, get_poster_path
 
 YOUTUBE_HOSTS = {
@@ -46,6 +48,19 @@ class YouTubeMetadata:
     source_platform: str = "youtube"
     resolution_label: str | None = None
     view_count: int | None = None
+
+
+@dataclass
+class YouTubeDirectDownloadResult:
+    item_id: str
+    normalized_url: str
+    video_key: str
+    title: str
+    channel: str
+    file_path: Path
+    file_name: str
+    thumbnail_path: Path
+    metadata: VideoMetadata
 
 
 def validate_youtube_url(raw_url: str) -> tuple[str, str]:
@@ -296,3 +311,126 @@ def download_youtube_video(
     if progress_callback:
         progress_callback(100.0, "YouTube video imported successfully")
     return target_mp4, metadata
+
+
+def download_youtube_direct_high_quality(raw_url: str, settings: Settings) -> YouTubeDirectDownloadResult:
+    """Download a YouTube Short or video directly as a high-quality MP4 without AI splitting or editing."""
+    import yt_dlp
+
+    normalized_url, video_key = validate_youtube_url(raw_url)
+    settings.ensure_dirs()
+    bins = resolve_media_binaries(settings)
+    item_id = uuid.uuid4().hex[:14]
+    out_template = str(settings.youtube_downloads_dir / f"{item_id}.%(ext)s")
+    target_mp4 = settings.youtube_downloads_dir / f"{item_id}.mp4"
+
+    base_opts: dict[str, object] = {
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "socket_timeout": 25,
+        "ffmpeg_location": str(Path(bins.ffmpeg).parent),
+    }
+    if settings.ytdlp_proxy and settings.ytdlp_proxy.strip():
+        base_opts["proxy"] = settings.ytdlp_proxy.strip()
+
+    try:
+        with yt_dlp.YoutubeDL({**base_opts, "skip_download": True, "extract_flat": False}) as ydl:
+            info = ydl.extract_info(normalized_url, download=False)
+    except Exception as exc:
+        raise _classify_source_access_error(exc) from exc
+
+    if not info:
+        raise HTTPException(status_code=422, detail="Could not retrieve metadata for this YouTube link.")
+
+    if info.get("is_live"):
+        raise HTTPException(
+            status_code=422,
+            detail="Active live streams cannot be downloaded directly until the stream finishes.",
+        )
+
+    duration = float(info.get("duration") or 0.0)
+    if duration > settings.max_youtube_duration_seconds:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Video duration is {format_duration_hms(duration)}. "
+                f"Direct downloads must be up to {format_duration_hms(settings.max_youtube_duration_seconds)}."
+            ),
+        )
+
+    dl_opts: dict[str, object] = {
+        **base_opts,
+        "format": "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/bestvideo[height<=1080]+bestaudio/best",
+        "outtmpl": out_template,
+        "merge_output_format": "mp4",
+    }
+    try:
+        with yt_dlp.YoutubeDL(dl_opts) as ydl:
+            ydl.download([normalized_url])
+    except Exception as exc:
+        raise _classify_source_access_error(exc) from exc
+
+    if not target_mp4.exists():
+        candidates = [p for p in settings.youtube_downloads_dir.glob(f"{item_id}.*") if p.is_file()]
+        if not candidates:
+            raise HTTPException(status_code=422, detail="YouTube download completed without producing a video file.")
+        src_file = candidates[0]
+        if src_file.suffix.lower() != ".mp4":
+            run_ffmpeg_command(
+                [
+                    "-y",
+                    "-i",
+                    str(src_file),
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "medium",
+                    "-crf",
+                    "18",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "192k",
+                    "-movflags",
+                    "+faststart",
+                    str(target_mp4),
+                ],
+                settings=settings,
+            )
+            src_file.unlink(missing_ok=True)
+        else:
+            src_file.rename(target_mp4)
+
+    try:
+        metadata = probe_video(target_mp4, settings)
+    except ValueError as exc:
+        target_mp4.unlink(missing_ok=True)
+        raise HTTPException(status_code=422, detail=f"Downloaded YouTube file is not a valid video: {exc}") from exc
+
+    thumb_path = settings.thumbs_dir / f"yt_{item_id}.jpg"
+    generate_thumbnail(
+        target_mp4,
+        thumb_path,
+        min(max(metadata.duration * 0.15, 0.2), max(0.2, metadata.duration * 0.5)),
+        settings,
+    )
+
+    raw_title = str(info.get("title") or f"YouTube Short {video_key}").strip()[:140]
+    channel = str(info.get("channel") or info.get("uploader") or "YouTube Creator").strip()[:80]
+    safe_name = make_safe_filename(raw_title)
+    download_name = f"{safe_name}_{video_key}_{metadata.height}p.mp4"
+
+    return YouTubeDirectDownloadResult(
+        item_id=item_id,
+        normalized_url=normalized_url,
+        video_key=video_key,
+        title=raw_title or f"YouTube Short {video_key}",
+        channel=channel,
+        file_path=target_mp4,
+        file_name=download_name,
+        thumbnail_path=thumb_path,
+        metadata=metadata,
+    )

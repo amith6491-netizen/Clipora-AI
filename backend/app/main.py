@@ -11,6 +11,7 @@ from app.api.routes_exports import router as exports_router
 from app.api.routes_health import router as health_router
 from app.api.routes_instagram import router as instagram_router
 from app.api.routes_videos import router as videos_router
+from app.api.routes_youtube_downloads import router as youtube_downloads_router
 from app.core.config import Settings, get_settings
 from app.core.database import DatabaseManager
 
@@ -42,7 +43,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         return JSONResponse(
             status_code=503,
             content={
-                "detail": "Database unavailable: MongoDB is not reachable. Start MongoDB on localhost:27017 and retry."
+                "detail": (
+                    f"Database unavailable: MongoDB is not reachable ({settings.mongodb_uri}). "
+                    "Start MongoDB (or the clipora-mongodb container) and retry."
+                )
             },
         )
 
@@ -60,6 +64,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.include_router(clips_router)
     app.include_router(exports_router)
     app.include_router(instagram_router)
+    app.include_router(youtube_downloads_router)
     return app
 
 

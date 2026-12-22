@@ -338,6 +338,23 @@ export interface InstagramDownload {
   created_at: string;
 }
 
+export interface YouTubeDirectDownload {
+  id: string;
+  url: string;
+  video_key: string;
+  title: string;
+  channel: string;
+  duration: number;
+  width: number;
+  height: number;
+  file_name: string;
+  file_size_bytes: number;
+  preview_url: string;
+  download_url: string;
+  thumbnail_url: string;
+  created_at: string;
+}
+
 export interface TranscriptSegment {
   id: number;
   start: number;

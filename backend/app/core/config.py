@@ -96,6 +96,10 @@ class Settings(BaseSettings):
     def instagram_dir(self) -> Path:
         return self.resolved_storage_dir / "instagram"
 
+    @property
+    def youtube_downloads_dir(self) -> Path:
+        return self.resolved_storage_dir / "youtube_downloads"
+
     def ensure_dirs(self) -> None:
         for directory in (
             self.resolved_storage_dir,
@@ -106,6 +110,7 @@ class Settings(BaseSettings):
             self.renders_dir,
             self.exports_dir,
             self.instagram_dir,
+            self.youtube_downloads_dir,
         ):
             directory.mkdir(parents=True, exist_ok=True)
 

@@ -370,6 +370,27 @@ class InstagramDownloadOut(BaseModel):
     created_at: datetime
 
 
+class YouTubeDirectDownloadIn(BaseModel):
+    url: str = Field(min_length=8, max_length=500)
+
+
+class YouTubeDirectDownloadOut(BaseModel):
+    id: str
+    url: str
+    video_key: str
+    title: str
+    channel: str
+    duration: float
+    width: int
+    height: int
+    file_name: str
+    file_size_bytes: int
+    preview_url: str
+    download_url: str
+    thumbnail_url: str
+    created_at: datetime
+
+
 class UserRegisterIn(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     email: str = Field(min_length=5, max_length=160)
